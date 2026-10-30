@@ -138,6 +138,13 @@ static int open_fb(void)
     }
     logf("TOUCHTEST: fb %ux%u bpp=%d stride=%u\n", var.xres, var.yres,
          fb_bpp, fix.line_length);
+    return 0;
+}
+
+/* Clear the canvas only when a touch device exists; otherwise the kernel's
+ * probe log stays on screen for diagnosis. */
+static void start_canvas(void)
+{
     fill_rect(0, 0, var.xres, var.yres, 0x00202020);
     for (int i = 0; i < (int)var.xres; i += 64) {
         put_pixel(i, 0, 0x00ffffff);
@@ -147,7 +154,6 @@ static int open_fb(void)
         put_pixel(0, i, 0x00ffffff);
         put_pixel(var.xres - 1, i, 0x00ffffff);
     }
-    return 0;
 }
 
 static int open_device(const char *path, struct device *dev)
@@ -377,6 +383,10 @@ int main(void)
         closedir(dir);
     }
     logf("TOUCHTEST: %d input device(s)\n", count);
+    if (count > 0)
+        start_canvas();
+    else
+        logf("TOUCHTEST: no input device; keeping kernel probe log\n");
 
     for (int i = 0; i < count; i++) {
         pfds[i].fd = devs[i].fd;

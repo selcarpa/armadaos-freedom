@@ -65,6 +65,26 @@ for model in 'Lenovo Legion Y700 Gen 5 (TB323FU)' 'Lenovo Legion Tab Y700 (TB323
         "$IDENTITY_CALIBRATION" "$model identity calibration"
 done
 
+# elish profiles: the touch controller is the Novatek NVT SPI device; the
+# calibration matrix is intentionally empty until the M3 evdev test measures
+# the raw-to-display mapping.
+for model in 'Xiaomi Mi Pad 5 Pro (CSOT)' 'Xiaomi Mi Pad 5 Pro (BOE)' 'Xiaomi Mi Pad 5 Pro'; do
+    assert_eq "$(device_env_value "$model" ARMADA_DEVICE_ID)" xiaomi-elish \
+        "$model device id"
+    assert_eq "$(device_env_value "$model" ARMADA_DEVICE_NAME)" 'Xiaomi Pad 5 Pro' \
+        "$model device name"
+    assert_eq "$(device_env_value "$model" ARMADA_SOC_CLASS)" SM8250 \
+        "$model soc class"
+    assert_eq "$(device_env_value "$model" ARMADA_PRIMARY_TOUCHSCREEN)" "$TOUCHSCREEN" \
+        "$model primary touchscreen"
+    assert_eq "$(device_env_value "$model" ARMADA_PANEL_ORIENTATION)" right \
+        "$model panel orientation"
+    assert_eq "$(device_env_value "$model" ARMADA_BUILTIN_GAMEPAD)" 0 \
+        "$model builtin gamepad"
+    assert_eq "$(device_env_value "$model" ARMADA_DESKTOP_TOUCHSCREEN_CALIBRATION)" '' \
+        "$model calibration pending"
+done
+
 # A different device must stay uncalibrated.
 odin_calibration="$(device_env_value 'AYN Odin 2' ARMADA_DESKTOP_TOUCHSCREEN_CALIBRATION)"
 odin_touchscreen="$(device_env_value 'AYN Odin 2' ARMADA_PRIMARY_TOUCHSCREEN)"
@@ -188,6 +208,29 @@ write_dt_model 'AYN Odin 3'
 write_dt_compatible 'lenovo,tb710fu' 'qcom,sm8650'
 assert_eq "$(dt_value ARMADA_DEVICE_ID)" lenovo-tb710fu 'tb710fu compatible wins over model'
 assert_eq "$(dt_value ARMADA_DEVICE_ID 'AYN Odin 3')" ayn-odin-3 'explicit model over tb710fu compatible'
+
+# --- device-env: Xiaomi Pad 5 Pro (elish) devicetree identification ---------
+write_dt_model 'Some Unrecognized Board'
+write_dt_compatible 'xiaomi,elish' 'qcom,sm8250'
+assert_eq "$(dt_value ARMADA_DEVICE_ID)" xiaomi-elish 'elish compatible device id'
+assert_eq "$(dt_value ARMADA_SOC_CLASS)" SM8250 'elish compatible soc class'
+assert_eq "$(dt_value ARMADA_PRIMARY_TOUCHSCREEN)" "$TOUCHSCREEN" \
+    'elish compatible touchscreen'
+
+# Second position is still an exact match.
+write_dt_model 'Some Unrecognized Board'
+write_dt_compatible 'qcom,sm8250' 'xiaomi,elish'
+assert_eq "$(dt_value ARMADA_DEVICE_ID)" xiaomi-elish 'elish second compatible device id'
+
+# Near-miss compatibles must not select the elish profile.
+write_dt_model 'Some Unrecognized Board'
+write_dt_compatible 'xiaomi,elish-rev2' 'qcom,sm8250'
+assert_eq "$(dt_value ARMADA_DEVICE_ID)" unknown 'elish-rev2 is not an exact match'
+
+# The exact CSOT model string is a fallback when no compatible is present.
+write_dt_model 'Xiaomi Mi Pad 5 Pro (CSOT)'
+assert_eq "$(dt_value ARMADA_DEVICE_ID)" xiaomi-elish 'elish model fallback device id'
+
 
 # --- fixtures ---------------------------------------------------------------
 stub_bin="$TEST_ROOT/bin"

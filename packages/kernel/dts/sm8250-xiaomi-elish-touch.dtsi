@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Xiaomi Pad 5 Pro (elish): Novatek touch on QUPv3 SE4.
+ *
+ * Vendor overlay: novatek@0 on qupv3_se4_spi (spi@990000), 19.2 MHz,
+ * IRQ tlmm gpio39, pen + WGP stylus, no reset line.  The panel is the
+ * follower source so the touch driver only initialises after the panel
+ * is prepared.
+ */
+
+&spi4 {
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&qup_spi4_data_clk>, <&qup_spi4_cs>;
+
+	touchscreen: touchscreen@0 {
+		compatible = "novatek,NVT-ts-spi";
+		reg = <0>;
+		spi-max-frequency = <19200000>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&ts_int_default>;
+
+		irq-gpios = <&tlmm 39 GPIO_ACTIVE_HIGH>;
+		novatek,pen-support;
+		novatek,wgp-stylus;
+		novatek,spi-rd-fast-addr = <0x3f310>;
+
+		panel = <&display_panel>;
+		firmware-name = "novatek/novatek_nt36523_k81a_fw02.bin";
+	};
+};
+
+&tlmm {
+	ts_int_default: ts-int-default-state {
+		pins = "gpio39";
+		function = "gpio";
+		input-enable;
+		bias-pull-up;
+	};
+};

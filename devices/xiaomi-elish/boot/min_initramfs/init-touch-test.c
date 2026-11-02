@@ -362,6 +362,37 @@ static void report_sync(struct device *dev)
     }
 }
 
+static void dump_irq_state(void)
+{
+    FILE *f;
+    char line[256];
+    int shown = 0;
+
+    mount_one("debugfs", "/sys/kernel/debug", "debugfs");
+    f = fopen("/sys/kernel/debug/gpio", "r");
+    if (f) {
+        while (fgets(line, sizeof(line), f)) {
+            if (strstr(line, "gpio-39") || strstr(line, "gpio39"))
+                logf("TOUCHTEST: GPIO %s", line);
+        }
+        fclose(f);
+    } else {
+        logf("TOUCHTEST: debugfs gpio unavailable\n");
+    }
+    f = fopen("/proc/interrupts", "r");
+    if (f) {
+        while (fgets(line, sizeof(line), f) && shown < 12) {
+            if (strstr(line, "tlmm") || strstr(line, "msm") ||
+                strstr(line, "gpio") || strstr(line, "nv") ||
+                strstr(line, "GIC")) {
+                logf("TOUCHTEST: IRQ %s", line);
+                shown++;
+            }
+        }
+        fclose(f);
+    }
+}
+
 static unsigned parse_reboot_after(void)
 {
     char cmdline[1024] = {0};
@@ -425,6 +456,7 @@ int main(void)
                  devs[i].name, devs[i].is_pen, devs[i].min_x, devs[i].max_x,
                  devs[i].min_y, devs[i].max_y);
         logf("TOUCHTEST: ready, devices=%d, touch the screen now\n", count);
+        dump_irq_state();
     } else {
         logf("TOUCHTEST: no input device; keeping kernel probe log\n");
     }

@@ -57,7 +57,7 @@ if [[ -z "${ARMADA_MODEL:-}" && -r "$dt_root/compatible" ]]; then
             lenovo,elden) profile=lenovo-tb322fc; break ;;
             lenovo,tb710fu) profile=lenovo-tb710fu; break ;;
             xiaomi,elish) profile=xiaomi-elish; break ;;
-        esac (feat(elish): add touch evdev test init and device profile)
+        esac
     done <"$dt_root/compatible"
 fi
 

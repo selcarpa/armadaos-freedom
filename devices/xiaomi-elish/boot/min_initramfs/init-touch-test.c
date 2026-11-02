@@ -61,6 +61,7 @@ static size_t fb_len;
 static int fb_bpp;
 static int status_count;
 static int status_pen;
+static unsigned status_events;
 
 static void logf(const char *fmt, ...)
 {
@@ -160,14 +161,19 @@ static void start_canvas(void)
 
 static void draw_status(void)
 {
-    /* Persistent status strip: magenta = init executed, green/red = at least
-     * one touch device present, yellow blocks = device count, cyan = pen. */
-    fill_rect(0, 0, 220, 24, 0x00ff00ff);
-    fill_rect(8, 32, 72, 72, status_count ? 0x0000ff00 : 0x00ff0000);
+    /* Bottom strip so the device summary printed above stays readable.
+     * Magenta = init executed, green/red = touch device present, yellow =
+     * device count, cyan = pen, white = SYN_REPORT counter (events). */
+    int y = (int)var.yres - 120;
+
+    fill_rect(0, y, 260, 24, 0x00ff00ff);
+    fill_rect(8, y + 32, 72, 72, status_count ? 0x0000ff00 : 0x00ff0000);
     for (int i = 0; i < status_count && i < 8; i++)
-        fill_rect(92 + i * 28, 32, 24, 24, 0x00ffff00);
+        fill_rect(92 + i * 28, y + 32, 24, 24, 0x00ffff00);
     if (status_pen)
-        fill_rect(92, 64, 24, 24, 0x0000ffff);
+        fill_rect(92, y + 64, 24, 24, 0x0000ffff);
+    for (unsigned i = 0; i < (status_events % 8U); i++)
+        fill_rect(92 + (int)i * 28, y + 96, 24, 24, 0x00ffffff);
 }
 
 static void console_quiet(void)
@@ -322,6 +328,7 @@ static void handle_key(struct device *dev, const struct input_event *ev)
 
 static void report_sync(struct device *dev)
 {
+    status_events++;
     static const uint32_t colors[MAX_SLOT] = {
         0x00ff4040, 0x0040ff40, 0x004040ff, 0x00ffff40, 0x00ff40ff,
         0x0040ffff, 0x00ff8000, 0x0080ff00, 0x0000ff80, 0x008000ff,
@@ -413,6 +420,11 @@ int main(void)
     if (count > 0) {
         console_quiet();
         start_canvas();
+        for (int i = 0; i < count; i++)
+            logf("TOUCHTEST: dev%d %s pen=%d x=%d..%d y=%d..%d\n", i,
+                 devs[i].name, devs[i].is_pen, devs[i].min_x, devs[i].max_x,
+                 devs[i].min_y, devs[i].max_y);
+        logf("TOUCHTEST: ready, devices=%d, touch the screen now\n", count);
     } else {
         logf("TOUCHTEST: no input device; keeping kernel probe log\n");
     }

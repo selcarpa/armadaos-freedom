@@ -59,6 +59,8 @@ static struct fb_var_screeninfo var;
 static struct fb_fix_screeninfo fix;
 static size_t fb_len;
 static int fb_bpp;
+static int status_count;
+static int status_pen;
 
 static void logf(const char *fmt, ...)
 {
@@ -153,6 +155,27 @@ static void start_canvas(void)
     for (int i = 0; i < (int)var.yres; i += 64) {
         put_pixel(0, i, 0x00ffffff);
         put_pixel(var.xres - 1, i, 0x00ffffff);
+    }
+}
+
+static void draw_status(void)
+{
+    /* Persistent status strip: magenta = init executed, green/red = at least
+     * one touch device present, yellow blocks = device count, cyan = pen. */
+    fill_rect(0, 0, 220, 24, 0x00ff00ff);
+    fill_rect(8, 32, 72, 72, status_count ? 0x0000ff00 : 0x00ff0000);
+    for (int i = 0; i < status_count && i < 8; i++)
+        fill_rect(92 + i * 28, 32, 24, 24, 0x00ffff00);
+    if (status_pen)
+        fill_rect(92, 64, 24, 24, 0x0000ffff);
+}
+
+static void console_quiet(void)
+{
+    int fd = open("/proc/sys/kernel/printk", O_WRONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        (void)write(fd, "0 4 1 7\n", 8);
+        close(fd);
     }
 }
 
@@ -383,10 +406,17 @@ int main(void)
         closedir(dir);
     }
     logf("TOUCHTEST: %d input device(s)\n", count);
-    if (count > 0)
+    status_count = count;
+    for (int i = 0; i < count; i++)
+        if (devs[i].is_pen)
+            status_pen++;
+    if (count > 0) {
+        console_quiet();
         start_canvas();
-    else
+    } else {
         logf("TOUCHTEST: no input device; keeping kernel probe log\n");
+    }
+    draw_status();
 
     for (int i = 0; i < count; i++) {
         pfds[i].fd = devs[i].fd;
@@ -399,8 +429,10 @@ int main(void)
         logf("TOUCHTEST: rebooting in %u s\n", reboot_after);
     start = time(NULL);
 
+    draw_status();
     for (;;) {
         int n = poll(pfds, (nfds_t)count, 1000);
+        draw_status();
         if (n > 0) {
             for (int i = 0; i < count; i++) {
                 struct input_event ev;

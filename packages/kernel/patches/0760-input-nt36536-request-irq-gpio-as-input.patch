@@ -1,0 +1,25 @@
+From: selcarpa <selcarpa@users.noreply.github.com>
+Subject: [PATCH] input: nt36536: request the IRQ GPIO as an input
+
+The driver only needs the touch controller's INT line as an interrupt
+source, but asked for it with GPIOD_OUT_LOW.  On elish that drives the
+shared INT/GPIO line low, so the controller's edge interrupts never reach
+the SoC and the input device stays silent (probe succeeds, no events).
+
+Request it as GPIOD_IN instead; the Qualcomm TLMM IRQ path configures the
+edge trigger and the pad as an input.  This matches the vendor driver and
+the hardware's active-high INT line.
+
+diff --git a/drivers/input/touchscreen/nt36536/nt36xxx.c b/drivers/input/touchscreen/nt36536/nt36xxx.c
+--- a/drivers/input/touchscreen/nt36536/nt36xxx.c
++++ b/drivers/input/touchscreen/nt36536/nt36xxx.c
+@@ -745,7 +745,7 @@ static int32_t nvt_parse_dt(struct device *dev)
+ 	struct device_node *np = dev->of_node;
+ 	struct gpio_desc *gpiod;
+ 	int32_t ret = 0;
+ 
+-	gpiod = devm_gpiod_get(dev, "irq", GPIOD_OUT_LOW);
++	gpiod = devm_gpiod_get(dev, "irq", GPIOD_IN);
+ 	if (IS_ERR(gpiod)) {
+ 		NVT_ERR("devm_gpiod_get failed %ld\n", PTR_ERR(gpiod));
+ 		return PTR_ERR(gpiod);

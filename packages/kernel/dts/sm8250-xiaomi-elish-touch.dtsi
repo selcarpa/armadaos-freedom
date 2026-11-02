@@ -21,7 +21,7 @@
 		pinctrl-names = "default";
 		pinctrl-0 = <&ts_int_default>;
 
-		irq-gpios = <&tlmm 39 GPIO_ACTIVE_HIGH>;
+		irq-gpios = <&tlmm 39 GPIO_ACTIVE_LOW>;
 		novatek,pen-support;
 		novatek,wgp-stylus;
 		novatek,spi-rd-fast-addr = <0x3f310>;

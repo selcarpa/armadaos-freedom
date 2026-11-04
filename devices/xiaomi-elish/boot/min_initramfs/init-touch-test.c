@@ -185,6 +185,59 @@ static void console_quiet(void)
     }
 }
 
+/* At 8 s (after probe and any host-download attempt), copy the interesting
+ * kernel log lines straight to the console.  The test init lowers the console
+ * loglevel once a device exists, so firmware errors would otherwise never
+ * reach the screen. */
+static void dump_kmsg(void)
+{
+    static const char *keys[] = {
+        "nvt", "NVT", "novatek", "firmware", "gpio-39", "tlmm", "spi4",
+        "touch",
+    };
+    char buf[4096];
+    int fd, shown = 0;
+
+    if (console < 0)
+        return;
+    fd = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        (void)write(console, "TOUCHTEST: kmsg unavailable\n", 28);
+        return;
+    }
+    while (shown < 80) {
+        ssize_t n = read(fd, buf, sizeof(buf) - 1);
+        char *line, *nl;
+        if (n <= 0)
+            break;
+        buf[n] = 0;
+        line = buf;
+        while ((nl = strchr(line, '\n')) != NULL && shown < 80) {
+            *nl = 0;
+            for (size_t k = 0; k < sizeof(keys) / sizeof(keys[0]); k++) {
+                if (strstr(line, keys[k]) != NULL) {
+                    char out[4352];
+                    int len = snprintf(out, sizeof(out),
+                                       "TOUCHTEST: KMSG %s\n", line);
+                    if (len > 0)
+                        (void)write(console, out, (size_t)len);
+                    shown++;
+                    break;
+                }
+            }
+            line = nl + 1;
+        }
+    }
+    close(fd);
+    {
+        char out[128];
+        int len = snprintf(out, sizeof(out),
+                           "TOUCHTEST: kmsg dump done (%d lines)\n", shown);
+        if (len > 0)
+            (void)write(console, out, (size_t)len);
+    }
+}
+
 static int open_device(const char *path, struct device *dev)
 {
     struct input_absinfo a;
@@ -418,6 +471,8 @@ int main(void)
     struct dirent *entry;
     unsigned reboot_after;
     time_t start;
+    int kmsg_done = 0;
+    int kmsg_done2 = 0;
 
     mount_one("devtmpfs", "/dev", "devtmpfs");
     mount_one("proc", "/proc", "proc");
@@ -477,6 +532,14 @@ int main(void)
     for (;;) {
         int n = poll(pfds, (nfds_t)count, 1000);
         draw_status();
+        if (!kmsg_done && (unsigned)(time(NULL) - start) >= 8) {
+            kmsg_done = 1;
+            dump_kmsg();
+        }
+        if (!kmsg_done2 && (unsigned)(time(NULL) - start) >= 22) {
+            kmsg_done2 = 1;
+            dump_kmsg();
+        }
         if (n > 0) {
             for (int i = 0; i < count; i++) {
                 struct input_event ev;

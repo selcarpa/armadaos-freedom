@@ -1,41 +1,62 @@
 // SPDX-License-Identifier: BSD-3-Clause
 /*
- * Xiaomi Pad 5 Pro (elish): Novatek touch on QUPv3 SE4.
+ * Xiaomi Pad 5 Pro (elish): Novatek NT36523 touch on QUPv3 SE4.
  *
- * Vendor overlay: novatek@0 on qupv3_se4_spi (spi@990000), 19.2 MHz,
- * IRQ tlmm gpio39, pen + WGP stylus, no reset line.  The panel is the
- * follower source so the touch driver only initialises after the panel
- * is prepared.
+ * Layout follows the working postmarketOS elish node: GPIO chip-select on
+ * gpio11, INT on gpio39 (active low, EDGE_RISING in the driver), panel
+ * follower, and the no-flash host-download firmware.  Pen support is left
+ * out of the first touch-only bring-up; add novatek,pen-support and
+ * novatek,wgp-stylus once finger events are confirmed.
  */
+
+&qup_spi4_cs_gpio {
+	drive-strength = <6>;
+	bias-disable;
+};
+
+&qup_spi4_data_clk {
+	drive-strength = <6>;
+	bias-disable;
+};
 
 &spi4 {
 	status = "okay";
 	pinctrl-names = "default";
-	pinctrl-0 = <&qup_spi4_data_clk>, <&qup_spi4_cs>;
+	pinctrl-0 = <&qup_spi4_data_clk &qup_spi4_cs_gpio>;
+	cs-gpios = <&tlmm 11 GPIO_ACTIVE_LOW>;
 
 	touchscreen: touchscreen@0 {
 		compatible = "novatek,NVT-ts-spi";
 		reg = <0>;
 		spi-max-frequency = <19200000>;
 
-		pinctrl-names = "default";
-		pinctrl-0 = <&ts_int_default>;
-
 		irq-gpios = <&tlmm 39 GPIO_ACTIVE_LOW>;
-		novatek,pen-support;
-		novatek,wgp-stylus;
-		novatek,spi-rd-fast-addr = <0x3f310>;
+
+		pinctrl-names = "default", "sleep";
+		pinctrl-0 = <&ts_default>;
+		pinctrl-1 = <&ts_sleep>;
 
 		panel = <&display_panel>;
+
+		novatek,swrst-n8-addr = <0x03F0FE>;
+		novatek,spi-rd-fast-addr = <0x03F310>;
+
 		firmware-name = "novatek/novatek_nt36523_k81a_fw02.bin";
 	};
 };
 
 &tlmm {
-	ts_int_default: ts-int-default-state {
+	ts_default: ts-default-state {
 		pins = "gpio39";
 		function = "gpio";
-		input-enable;
+		drive-strength = <8>;
 		bias-pull-up;
+	};
+
+	ts_sleep: ts-sleep-state {
+		pins = "gpio39";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
 	};
 };

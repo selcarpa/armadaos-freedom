@@ -1,0 +1,22 @@
+--- a/drivers/input/touchscreen/nt36523/nt36xxx.c	2026-11-04 15:13:43.400483349 +0800
++++ b/drivers/input/touchscreen/nt36523/nt36xxx.c	2026-11-04 15:13:43.424984403 +0800
+@@ -1854,8 +1854,7 @@
+ };
+ 
+ static const struct spi_device_id nvt_ts_id[] = {
+-	{ "NVT-ts-spi", 0 },
+-	{ "NVT-ts-spi-nt36532", 0 },
++	{ "nt36523-ts-spi", 0 },
+ 	{ }
+ };
+ MODULE_DEVICE_TABLE(spi, nvt_ts_id);
+@@ -1876,8 +1875,7 @@
+ };
+ 
+ static struct of_device_id nvt_match_table[] = {
+-	{ .compatible = "novatek,NVT-ts-spi", .data = &nt36523_desc },
+-	{ .compatible = "novatek,NVT-ts-spi-nt36532", .data = &nt36532_desc },
++	{ .compatible = "novatek,nt36523-ts-spi", .data = &nt36523_desc },
+ 	{ },
+ };
+ 

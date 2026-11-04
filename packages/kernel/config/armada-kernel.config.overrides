@@ -372,12 +372,12 @@ CONFIG_SCMI_QCOM_MEMLAT_DEVFREQ=y
 CONFIG_DEVFREQ_GOV_REMOTE=y                # selected by SCMI_QCOM_MEMLAT_DEVFREQ
 CONFIG_QCOM_SPMI_ADC5_GEN3=y
 CONFIG_QCOM_SPMI_ADC_TM5_GEN3=y
-# elish pmOS nt36523 bring-up: the NT36523 driver must be built in for the
-# minimal test initramfs, and the NT36536 driver is disabled in this test
-# kernel so the two vendor drivers' global symbols cannot collide.  Revert
-# NT36536 to =y before shipping the unified kernel for TB323FU.
+# Unified touch config: elish uses NT36523 (built in for the minimal test
+# initramfs) with its own compatible; TB323FU keeps NT36536 as a module
+# (upstream default).  The distinct compatible prevents either driver from
+# binding the other board's touch node.
 CONFIG_TOUCHSCREEN_NT36523_SPI=y           # Xiaomi Pad 5 Pro (elish)
-# CONFIG_TOUCHSCREEN_NT36536_SPI is not set
+CONFIG_TOUCHSCREEN_NT36536_SPI=m           # Lenovo Y700 Gen5 (TB323FU)
 CONFIG_DRM_PANEL_NOVATEK_NT36523=y         # Lenovo Y700 Gen5 (TB323FU) panel
 
 # ============== Filesystems ==============

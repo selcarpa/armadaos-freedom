@@ -344,3 +344,4 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0760-input-nt36536-request-irq-gpio-as-input.patch
 0761-input-nt36536-honour-active-low-irq-polarity.patch
 0770-input-touchscreen-add-nt36523-elish.patch
+0771-input-nt36523-use-distinct-compatible.patch

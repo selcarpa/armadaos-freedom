@@ -26,7 +26,7 @@
 	cs-gpios = <&tlmm 11 GPIO_ACTIVE_LOW>;
 
 	touchscreen: touchscreen@0 {
-		compatible = "novatek,NVT-ts-spi";
+		compatible = "novatek,nt36523-ts-spi";
 		reg = <0>;
 		spi-max-frequency = <19200000>;
 

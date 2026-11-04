@@ -10,11 +10,9 @@ Request it as GPIOD_IN instead; the Qualcomm TLMM IRQ path configures the
 edge trigger and the pad as an input.  This matches the vendor driver and
 the hardware's active-high INT line.
 
-diff --git a/drivers/input/touchscreen/nt36536/nt36xxx.c b/drivers/input/touchscreen/nt36536/nt36xxx.c
 --- a/drivers/input/touchscreen/nt36536/nt36xxx.c
 +++ b/drivers/input/touchscreen/nt36536/nt36xxx.c
-@@ -745,7 +745,7 @@ static int32_t nvt_parse_dt(struct device *dev)
- 	struct device_node *np = dev->of_node;
+@@ -746,7 +746,7 @@
  	struct gpio_desc *gpiod;
  	int32_t ret = 0;
  

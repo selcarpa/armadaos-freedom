@@ -1,6 +1,6 @@
 # elish M4 计划：驱动共存与桌面校准
 
-> 状态：计划稿（2026-11-04）。前置：M3 已收束——内核触摸（pmOS `nt36523` 驱动 +
+> 状态：进行中（2026-11-04 立项，2026-12-16 收束当前进展）。前置：M3 已收束——内核触摸（pmOS `nt36523` 驱动 +
 > host-download 固件）已在 CSOT 实机验证，10 点触控、原生竖屏四角坐标准确；
 > suspend/resume 与 kShimC runtime 触摸按 2026-11-04 决定跳过；手写笔因无硬件转入本阶段
 > 待验证。
@@ -11,7 +11,7 @@
 
 M4 只包含 M3 的剩余项，不再重复已经完成的触摸 bring-up。
 
-### M4.1 统一内核驱动共存（进行中：离线构建已通过）
+### M4.1 统一内核驱动共存（驱动实现与上游合并已完成；合并后编译/实机回归待做）
 
 **问题**
 
@@ -43,7 +43,7 @@ NT36536；两者都匹配 `novatek,NVT-ts-spi`，且 vendor 驱动共享 `nvt_*`
 - TB323FU 触摸不回归（硬件或离线验证）；
 - config、DTS、patch series、测试和文档同步更新。
 
-**进展（2026-11-04）**
+**进展（2026-11-04 至 2026-12-16）**
 
 - 分支 `feat/elish-m4`（M4.1 提交 `033214a`，随后已合并上游 `d3b3c25`，合并提交 `cce6f943`）新增
   `0771-input-nt36523-use-distinct-compatible.patch`：
@@ -60,6 +60,7 @@ NT36536；两者都匹配 `novatek,NVT-ts-spi`，且 vendor 驱动共享 `nvt_*`
   与新 runtime 的 elish 镜像回归待做。合并前的回归镜像：
   `_build/elish-m4/boot-touch-test-v9-unified/boot-ktz-touch-test-v9-unified.img`
   （sha `5a3f4ae9…`，247 项 offline PASS，**不代表合并后内核**）。
+- 分支已推送到 fork：`origin/feat/elish-m4`，当前 HEAD `88f61156`（文档提交）。
 - TB323FU：模块和 DTB 绑定已离线核对；实机触摸回归待硬件。
 
 ### M4.2 桌面层 rootfs 验证

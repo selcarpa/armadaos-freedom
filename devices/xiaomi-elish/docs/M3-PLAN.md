@@ -11,6 +11,21 @@
 > 已确认：SPI 能完成 chip trim/probe、GPIO39 为输入且低有效，但触摸事件仍未上报；
 > 续做时优先验证 active-low IRQ（`IRQ_TYPE_LEVEL_LOW` / `EDGE_FALLING`）或从设备侧取
 > `novatek_ts_fw_k81.bin` 做 host-download。
+>
+> **2026-11-04 复审**：见 [M3-NEXT-STEPS.md](M3-NEXT-STEPS.md)。2.3 节“先依赖 IC 内已有
+> 固件”的假设已被推翻——NT36523 是 **no-flash** 控制器，必须由 host 每次启动下载固件；
+> postmarketOS 已在 elish 上跑通触屏/笔，并提供固件与驱动参考。`wip/elish-m3` 已 rebase
+> 为 `feat/elish-m3`（基于 `a5d0113`，10 个提交，0224/0225 改号为 0760/0761；`dc39dde` 修复了 0760 的 hunk 头计数）。
+>
+> **2026-11-04 实机进展**：`wip/elish-m3-pmos`（pmOS `nt36523` 驱动 + host-download 固件）
+> 已在 CSOT 实机验证触摸正常，10 点坐标上报；**原生竖屏测试界面下坐标准确、四角对齐**。
+> 手写笔镜像已备但**当前无笔，列为待验证问题**；桌面横屏（orientation=right）下的校准仍需
+> rootfs 验证。**2026-11-04 决定：suspend/resume 与 kShimC runtime 触摸暂跳过**；M3 剩余
+> 两项转入 **M4**（驱动共存与桌面层校准），见 [M4-PLAN.md](M4-PLAN.md)。
+>
+> **M3 收束（2026-11-04）**：M3 至此关闭。已完成：内核触摸、DTS/驱动、evdev 测试 init、
+> 坐标/10 点验证；跳过：suspend/resume、kShimC runtime touch；手写笔因无硬件转 M4。
+> M3 不再有开发项。
 
 ## 1. 目标与验收
 
@@ -46,7 +61,7 @@ M3 = 触屏与手写笔，分三层：
 
 ### 1.3 非目标
 
-音频（M4）、安装/OTA（M5）、触摸压力曲线调优、第三方笔兼容性矩阵。
+音频（M5）、安装/OTA（M6）、触摸压力曲线调优、第三方笔兼容性矩阵。
 
 ## 2. 现状与事实
 
@@ -113,11 +128,11 @@ elish 的触摸节点在 `dtbo.img` 的 elish overlay（第 12 个 FDT）中：
 
 ### 2.6 测试环境限制
 
-M2 镜像只有 7.5 MiB 的最小 initramfs，没有桌面 rootfs；elish 的安装流程在 M5。
+M2 镜像只有 7.5 MiB 的最小 initramfs，没有桌面 rootfs；elish 的安装流程在 M6。
 因此：
 
 - **内核层**可用自定义 initramfs（evdev 测试程序）完整验证；
-- **桌面层（libinput/Plasma/笔）**需要一块可启动的 Linux rootfs：等 M5，或临时用
+- **桌面层（libinput/Plasma/笔）**需要一块可启动的 Linux rootfs：等 M6，或临时用
   USB/外置介质启动一个测试 rootfs（elish USB-C 的 host 模式与供电需先验证）。
 
 ## 3. 方案
@@ -221,7 +236,7 @@ M2 镜像只有 7.5 MiB 的最小 initramfs，没有桌面 rootfs；elish 的安
 
 ## 4. 工作分解
 
-### M3.1 内核 DTS + 驱动启用（0.5–1 天）
+### M3.1 内核 DTS + 驱动启用（已完成）
 
 - [ ] 新增 touch dtsi / 扩展 common dtsi patch；启用 `&spi4` + `touchscreen@0`；
 - [ ] 板级 DTS 设置 BOE/CSOT 的 `firmware-name`；
@@ -231,7 +246,7 @@ M2 镜像只有 7.5 MiB 的最小 initramfs，没有桌面 rootfs；elish 的安
 
 验收：`/dev/input` 出现触摸设备，`evtest` 有事件。
 
-### M3.2 触摸测试 initramfs + 坐标验证（0.5–1 天）
+### M3.2 触摸测试 initramfs + 坐标验证（已完成）
 
 - [ ] 编写 `init-touch-test.c`，打包测试镜像；
 - [ ] 实测四角/中心、10 点、坐标范围；
@@ -240,7 +255,7 @@ M2 镜像只有 7.5 MiB 的最小 initramfs，没有桌面 rootfs；elish 的安
 
 验收：四角点击落在屏幕对应角，10 点同时上报。
 
-### M3.3 桌面档案与校准（0.5–1 天）
+### M3.3 桌面档案与校准（profile 已完成，桌面矩阵转 M4）
 
 - [ ] 新增 `system_files/usr/lib/armada/devices/xiaomi-elish.conf`：
       `ARMADA_DEVICE_ID=xiaomi-elish`、`ARMADA_SOC_CLASS=SM8250`、
@@ -253,7 +268,7 @@ M2 镜像只有 7.5 MiB 的最小 initramfs，没有桌面 rootfs；elish 的安
 
 验收：`device-env` 输出正确 profile；矩阵在测试 app 中把四角映射正确。
 
-### M3.4 手写笔（0.5–1 天）
+### M3.4 手写笔（转 M4，当前无硬件）
 
 - [ ] 测试 hover/压力/倾斜/按键；
 - [ ] 如 libinput 拒绝，补 `INPUT_PROP_DIRECT`/分辨率/按键；
@@ -261,19 +276,19 @@ M2 镜像只有 7.5 MiB 的最小 initramfs，没有桌面 rootfs；elish 的安
 
 验收：笔被识别为 tablet，压力/按键可用。
 
-### M3.5 电源管理与恢复（0.5 天）
+### M3.5 电源管理与恢复（跳过，2026-11-04）
 
 - [ ] 屏幕 off/on、suspend/resume 后触摸恢复；
 - [ ] 面板 follower 与 IRQ wake 配置；
 - [ ] 无 IRQ storm/无法唤醒。
 
-### M3.6 kShimC runtime touch（3–5 天，独立）
+### M3.6 kShimC runtime touch（跳过，2026-11-04）
 
 - [ ] Novatek SPI runtime 驱动 + DT 解析 + 菜单接入 + host 测试；
 - [ ] 失败回退按键；
 - [ ] 实机验证菜单触摸。
 
-### M3.7 文档与提交（0.5 天）
+### M3.7 文档与提交（已完成）
 
 - [ ] README 功能表/硬件节更新；
 - [ ] 提交拆分：DTS/驱动配置、device profile/校准、测试 initramfs、runtime touch；
@@ -307,7 +322,7 @@ adb shell ls -l /vendor/firmware /odm/firmware /mnt/vendor/persist 2>/dev/null
 | 固件不在固件包里 | 只能靠 IC 内固件；版本旧可能坐标/笔异常 | 先无固件 bring-up；必要时从设备/persist 提取；更新失败不阻塞 probe |
 | 面板 variant 映射不确定（0x42/0x08/0x35） | 用错固件可能初始化失败 | 先不下载固件；需要时按 BOE/CSOT 分别试 fw01/fw02 |
 | 轴/旋转/校准矩阵错误 | 触摸方向或角落偏移 | 用测试 app 量化四角映射；矩阵写入 profile 前先离线验证 |
-| 无 rootfs | 桌面/笔无法完整验收 | 内核层用测试 initramfs；桌面层等 M5 或临时 USB rootfs |
+| 无 rootfs | 桌面/笔无法完整验收 | 内核层用测试 initramfs；桌面层等 M6 安装流程，或 M4 的临时 USB rootfs |
 | runtime touch 工作量大 | M3 周期拉长 | 拆成独立阶段，先交付 Linux 触摸/笔，菜单触摸可后补 |
 | `=y` vs `=m` | 模块在最小 initramfs 不加载 | bring-up 用 `=y`；稳定后评估 `=m` + rootfs |
 | IRQ/CS 时序、无 reset | probe 失败或丢中断 | 先按 vendor 参数（gpio39、gpio11、19.2MHz）；必要时加 reset 时序/延时 |
@@ -316,7 +331,7 @@ adb shell ls -l /vendor/firmware /odm/firmware /mnt/vendor/persist 2>/dev/null
 ## 7. 待决问题
 
 1. **runtime touch 是否纳入 M3**：建议拆成 M3 独立阶段，Linux 触摸/笔先交付。
-2. **桌面验证路径**：等 M5，还是先做 USB/外置 rootfs？需要先验证 elish USB-C host 模式。
+2. **桌面验证路径**：等 M6，还是先做 USB/外置 rootfs？需要先验证 elish USB-C host 模式。
 3. **固件策略**：是否可以接受“不更新固件”；若必须更新，固件能否随仓库分发。
 4. **面板映射**：CSOT 对应 0x08/fw02 是否成立，需要实机读 panel ID 或试错确认。
 5. **驱动内置/模块**：bring-up 后是否改回 `=m`。
@@ -325,4 +340,4 @@ adb shell ls -l /vendor/firmware /odm/firmware /mnt/vendor/persist 2>/dev/null
 
 - 第 1 周：M3.1 + M3.2 + M3.3（内核触摸、坐标、profile/矩阵）
 - 第 2 周：M3.4 + M3.5（笔、电源），并准备桌面 rootfs 验证条件
-- 第 3 周起：M3.6（runtime touch，可与 M4 并行）
+- 第 3 周起：M3.6（runtime touch，已跳过；后续如恢复可与 M4/M5 并行）

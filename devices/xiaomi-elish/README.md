@@ -25,7 +25,8 @@ maintenance boot）离线完成，等待实机验收。
 | 设备信息页 | **实机验证通过**：Board `Mi Pad 5 Pro (elish)`、SoC `SM8250` |
 | 高级启动动作 Recovery / Fastboot（M1 fix） | **实机验证通过**：PM8150 PON 暖复位 + IMEM `restart_reason`（见下节） |
 | EDL / 9008 | **已知遗留**：菜单项保留，但直接返回“不支持”（`-100`），见下节 |
-| 触屏 | 调研完成：Novatek NVT SPI（`novatek,NVT-ts-spi`，QUP4 SPI，GPIO39 中断，带手写笔）；M3 暂停，见 [M3-PLAN.md](docs/M3-PLAN.md) |
+| 触屏 | **M3 内核层实机验证通过**（2026-11-04）：postmarketOS `nt36523` 驱动 + 固件 host-download，10 点触控与坐标上报正常；原生竖屏测试界面下坐标准确、四角对齐。桌面横屏校准转入 **M4**，见 [M4-PLAN.md](docs/M4-PLAN.md) |
+| 手写笔 | **待验证**：pmOS `nt36523` 驱动已支持笔，笔 DTB 测试镜像已备；当前无手写笔硬件，暂不验证，不阻塞触摸/校准 |
 | 音频 | 调研完成：WCD938x + 4× Cirrus CS35L41（I2C 0x40/41/42/43），待布线 |
 | 机身 Linux（M2） | **实机验证通过**：CSOT canary 彩条 + fbcon 文字；原厂 Android 回退正常；KTZ8866 背光驱动修复（见下节） |
 
@@ -349,10 +350,14 @@ Android 回退已验证：同一镜像在菜单里回选「原厂 Android」可�
 
 - ~~M2 机身 Linux~~：5 条目 maintenance boot 已完成离线验证，并在 CSOT 实机上验证
   kShimC → Linux → canary 显示链路与原厂 Android 回退。
-- M3 触屏（**暂停**）：Novatek NVT SPI 驱动接入 + runtime 触屏 + 桌面校准 + 笔；调研与
-  后续步骤见 [M3-PLAN.md](docs/M3-PLAN.md)，实验代码保留在分支 `wip/elish-m3`。
-- M4 音频：CS35L41 ×4 + WCD938x 在 sm8250-sndcard 布线 + ALSA UCM。
-- M5 充电/电量（双电芯）、WiFi/BT、相机节点、安装流程与 OTA（`armada-kshim-sync` 需按
+- ~~M3 触屏内核层~~：pmOS `nt36523` 驱动 + host-download 固件已实机验证，10 点触控、
+  原生竖屏四角坐标正常；手写笔因无硬件转入 M4；suspend/resume 与 runtime 触摸跳过。
+  完成记录见 [M3-NEXT-STEPS.md](docs/M3-NEXT-STEPS.md)。
+- **M4 触屏收尾**：统一内核驱动共存已实现并合并上游 `d3b3c25`（NT36523 独立 compatible，
+  NT36536 模块；kShim 84 项测试通过，runtime 已重建）；合并后内核编译与实机回归待做，
+  桌面层 rootfs 校准、手写笔仍待后续。详见 [M4-PLAN.md](docs/M4-PLAN.md)。
+- M5 音频：CS35L41 ×4 + WCD938x 在 sm8250-sndcard 布线 + ALSA UCM。
+- M6 充电/电量（双电芯）、WiFi/BT、相机节点、安装流程与 OTA（`armada-kshim-sync` 需按
   `xiaomi,elish` 匹配）。
 
 ## 组件来源与许可

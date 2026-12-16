@@ -52,7 +52,7 @@ M2 = 机身 Linux 的第一阶段：**vmlinuz + elish DTB + initramfs，Linux ma
 - 菜单可回选「原厂 Android」并正常启动；
 - `fastboot reboot` 后设备回原厂 boot（M2 阶段只 `fastboot boot`，不刷分区）。
 
-**明确非目标**：rootfs 安装、UFS 分区、触屏、音频、WiFi/BT、OTA（属 M3–M5）。
+**明确非目标**：rootfs 安装、UFS 分区、触屏、音频、WiFi/BT、OTA（属 M3–M6）。
 
 ## 2. 当前状态（2026-10-30）
 
@@ -303,7 +303,7 @@ python3 devices/xiaomi-elish/boot/build_linux_boot_v3.py \
    会导致默认构建失败），还是在 README 明确必须显式传？
 2. **默认面板**：`--panel auto` 从 DTB 识别即可，但交付默认给 CSOT 还是同时给两版？
 3. **initramfs 路线**：M2 继续用最小 canary（当前方案），还是提前接 dracut/ostree？
-   建议 M2 保持 canary，全量 initramfs 留给 M5 安装流程。
+   建议 M2 保持 canary，全量 initramfs 留给 M6 安装流程。
 4. **验证产物位置**：固定 `/var/tmp/elish-m2/` 还是按日期分目录（建议后者，AGENTS §9）。
 5. **是否把 `repack_boot_v3.py` 的新选项设计成通用 v3 能力**（未来其它 v3 设备可复用）
    —— 建议是，选项本身与设备无关。

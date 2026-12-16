@@ -1,11 +1,11 @@
 #!/bin/bash
 set -euxo pipefail
 
-dnf5 -y install --nogpgcheck \
+dnf5 -y install --refresh --nogpgcheck \
     --repofrompath 'terra,https://repos.fyralabs.com/terra$releasever' \
     terra-release
 
-dnf5 -y install --setopt=install_weak_deps=False \
+dnf5 -y install --refresh --setopt=install_weak_deps=False \
     sddm \
     pipewire \
     pipewire-alsa \
@@ -20,10 +20,13 @@ dnf5 -y install --setopt=install_weak_deps=False \
     atheros-firmware \
     NetworkManager \
     NetworkManager-wifi \
+    nftables \
+    wireguard-tools \
     wpa_supplicant \
     bluez \
     dbus-broker \
     python3-gobject \
+    python3-evdev \
     iio-sensor-proxy \
     gtk4 \
     libadwaita \
@@ -77,7 +80,16 @@ curl --connect-timeout 30 --max-time 120 --retry 3 -fsSL \
     -o /etc/yum.repos.d/negativo17-fedora-multimedia.repo \
     https://negativo17.org/repos/fedora-multimedia.repo
 
+# Fedora 44's libavcodec requires OpenAPV's liboapv.so.11. Install the
+# matching library explicitly so multimedia updates cannot silently omit it.
+openapv_version=1.1.3.0-1.fc44
+curl --connect-timeout 30 --max-time 120 --retry 3 -fsSL \
+    -o /tmp/openapv-libs.rpm \
+    "https://kojipkgs.fedoraproject.org/packages/openapv/1.1.3.0/1.fc44/aarch64/openapv-libs-${openapv_version}.aarch64.rpm"
+echo '835803a9e9b65e0fac5500feceac15dd1da897b138c76db23fc406f72de9fa7b  /tmp/openapv-libs.rpm' | sha256sum -c -
+
 dnf5 -y install --setopt=install_weak_deps=False \
+    /tmp/openapv-libs.rpm \
     ffmpeg \
     ffmpeg-libs \
     libavcodec \
@@ -97,6 +109,18 @@ dnf5 -y install --setopt=install_weak_deps=False \
 
 dnf5 -y install --setopt=install_weak_deps=False \
     /packages/umtp-responder/umtp-responder-*.rpm
+
+# Sensors on a Qualcomm Sensor Core (SSC): iio-sensor-proxy with its libssc
+# backend replaces Fedora's build (IIO sensors behave the same), and hexagonrpcd
+# serves the DSP's files. The package starts no daemon; a board that needs it
+# ships its own unit (TB710FU: tb710fu-hexagonrpcd.service, whose file staging
+# reads the Android partitions with debugfs and dump.erofs).
+dnf5 -y install --setopt=install_weak_deps=False \
+    e2fsprogs \
+    erofs-utils \
+    /packages/iio-sensor-proxy/libssc-[0-9]*.aarch64.rpm \
+    /packages/iio-sensor-proxy/iio-sensor-proxy-[0-9]*.aarch64.rpm \
+    /packages/hexagonrpc/hexagonrpc-[0-9]*.aarch64.rpm
 
 # The Chinese btop fork is a separate package: Fedora's btop above stays the
 # English command, and this only adds /usr/libexec/armada/btop-cn beside it.
@@ -142,6 +166,7 @@ dnf5 -y install --setopt=install_weak_deps=False \
     plasma-nm \
     bluedevil \
     maliit-keyboard \
+    libappindicator \
     libappindicator-gtk3 \
     libdbusmenu-gtk3 \
     kdialog \
@@ -157,6 +182,15 @@ dnf5 -y install --setopt=install_weak_deps=False \
     gwenview \
     kwrite
 
+# Keep the Steam audio-group fix on the same WirePlumber build as Fedora.
+wp_base=$(rpm -q --qf '%{VERSION}-%{RELEASE}' wireplumber)
+dnf5 -y install --setopt=install_weak_deps=False /packages/wireplumber/*.rpm
+wp_ver=$(rpm -q --qf '%{VERSION}-%{RELEASE}' wireplumber)
+[ "$wp_ver" = "${wp_base}.armada" ] || {
+    echo "ERROR: wireplumber $wp_ver is not Fedora's $wp_base rebuilt; rebase packages/wireplumber" >&2
+    exit 1
+}
+
 # feedbackd's role-routing sinks can wedge Steam audio during session startup.
 rm -f /usr/share/wireplumber/wireplumber.conf.d/media-role-nodes.conf
 
@@ -166,10 +200,6 @@ dnf5 -y install --setopt=install_weak_deps=False \
     /packages/kwin/kwin-common-[0-9]*.rpm \
     /packages/kwin/kwin-libs-[0-9]*.rpm
 
-# Carry Plasma Mobile's input-region crash fix until Fedora backports it.
-dnf5 -y install --setopt=install_weak_deps=False \
-    /packages/plasma-mobile/plasma-mobile-[0-9]*.rpm \
-    /packages/plasma-mobile/plasma-lookandfeel-fedora-mobile-[0-9]*.rpm
 
 # PowerDevil's KWin backend treats 0 as safe; reserve 5% for internal panels.
 dnf5 -y install --setopt=install_weak_deps=False /packages/powerdevil/powerdevil-*.fc44.armada.*.rpm

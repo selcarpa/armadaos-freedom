@@ -7,7 +7,7 @@ on:
       image:
         description: >-
           OCI registry reference including the real channel, e.g.
-          docker://ghcr.io/mydanyi/armadaos-freedom:testing (the digest is
+          docker://ghcr.io/armadaos-freedom/armadaos-freedom:testing (the digest is
           supplied separately)
         type: string
         required: true
@@ -41,9 +41,19 @@ on:
         description: "Exact org.opencontainers.image.version label value"
         type: string
         required: true
+    secrets:
+      SIGNING_SECRET:
+        required: true
+      SIGNING_PASSWORD:
+        required: true
 
 jobs:
   build:
+    # One artifact, one runner: the package installs every profile registered
+    # in build_files/edl-devices.json and declares offline-upgrade for the
+    # selected models with the dual-slot backend. A single checkout, work
+    # directory, output directory and signature means there is no variant to
+    # keep apart.
     name: Build and upload
     runs-on: ubuntu-24.04-arm
     concurrency:
@@ -67,14 +77,81 @@ jobs:
           ref: ${{ inputs.source_ref }}
           submodules: recursive
 
+      - name: Check firmware boot slot witness
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc libfdt-dev device-tree-compiler cpio dracut-core
+          kshim=devices/lenovo-tb323fu/boot/kshim-success-source
+          gcc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -I"$kshim/src/include" "$kshim/src/dt/boot_witness.c" "$kshim/tests/boot_witness_test.c" -lfdt -o "$RUNNER_TEMP/armada-boot-witness-test"
+          "$RUNNER_TEMP/armada-boot-witness-test"
+          bash tests/update-boot-runtime-test.sh
+      - name: Check update service D-Bus integration
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-gi gir1.2-glib-2.0 gir1.2-ostree-1.0 ostree dbus
+          /usr/bin/python3 -B tests/update-dbus-test.py
+          /usr/bin/python3 -B tests/armada-os-test.py
+          sudo env PYTHONDONTWRITEBYTECODE=1 TMPDIR="$RUNNER_TEMP" /usr/bin/python3 -B tests/update-deployment-store-test.py
+          sudo env PYTHONDONTWRITEBYTECODE=1 TMPDIR="$RUNNER_TEMP" /usr/bin/python3 -B tests/update-image-source-test.py
+          sudo env PYTHONDONTWRITEBYTECODE=1 TMPDIR="$RUNNER_TEMP" /usr/bin/python3 -B tests/update-offline-source-test.py
+          sudo env PYTHONDONTWRITEBYTECODE=1 TMPDIR="$RUNNER_TEMP" /usr/bin/python3 -B tests/update-deployment-options-test.py
+          sudo env PYTHONDONTWRITEBYTECODE=1 TMPDIR="$RUNNER_TEMP" /usr/bin/python3 -B tests/test_update_finalization_receipt.py
+          sudo env PYTHONDONTWRITEBYTECODE=1 TMPDIR="$RUNNER_TEMP" /usr/bin/python3 -B tests/test_update_system_pending_status.py
+          sudo env PYTHONDONTWRITEBYTECODE=1 TMPDIR="$RUNNER_TEMP" /usr/bin/python3 -B tests/test_update_system_transaction.py
+          sudo env PYTHONDONTWRITEBYTECODE=1 TMPDIR="$RUNNER_TEMP" /usr/bin/python3 -B tests/update-boot-materials-test.py
+      - name: Check offline image import
+        run: >
+          docker run --rm --cpus 2 --memory 2g
+          -v "${GITHUB_WORKSPACE}:/src:ro" -w /src
+          -e PYTHONDONTWRITEBYTECODE=1 fedora:44
+          bash -lc "dnf install -y --setopt=install_weak_deps=false python3-gobject ostree btrfs-progs openssl && python3 -B tests/update-offline-image-test.py && python3 -B tests/update-offline-payload-test.py"
+      - name: Check Plasma runtime tests
+        run: python3 -m unittest discover -s tests -p test_plasma_runtime.py
+
+      - name: Check boot dependency requirements
+        run: |
+          python3 -m unittest discover -s tests -p test_edl_boot_requirements.py
+          python3 -m unittest discover -s tests -p test_tb322fc_bluetooth.py
+          python3 -m unittest discover -s tests -p test_initramfs_requirement_failure.py
+          python3 -m unittest discover -s tests -p 'test_update_*.py'
+          TMPDIR="$RUNNER_TEMP" python3 tests/armada-reboot-edl-test.py
+
+      - name: Check signing key
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+          COSIGN_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          TRUSTED_KEY="system_files/etc/pki/containers/armadaos-freedom.pub"
+          if [ -z "${COSIGN_PRIVATE_KEY:-}" ]; then
+            echo "::error::SIGNING_SECRET is not set — refusing to build an unsigned EDL package."
+            exit 1
+          fi
+          if [ -z "${COSIGN_PASSWORD:-}" ]; then
+            echo "::error::SIGNING_PASSWORD is not configured."
+            exit 1
+          fi
+          if [ ! -f "${TRUSTED_KEY}" ] || [ ! -s "${TRUSTED_KEY}" ]; then
+            echo "::error::Freedom signing public key missing or empty: ${TRUSTED_KEY}"
+            exit 1
+          fi
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v2.6.3'
+
+      - name: Check detached package signature compatibility
+        run: bash tests/update-cosign-smoke.sh
+
       - name: Install just
         uses: ublue-os/just-action@30ab4659369934b65b655bf8d2fa4ddd6547d384 # v3
 
       - name: Require Docker host
         run: |
           set -euo pipefail
-          # The wrapper builds its own tools and runtime images, so the runner
-          # only has to be a working Docker host.
+          # The wrapper builds its own tools image and uses the runtimes embedded
+          # in the OCI input, so the runner only has to be a working Docker host.
           docker version >/dev/null
 
       - name: Resolve source revision
@@ -122,6 +199,9 @@ jobs:
 
       - name: Build EDL package
         env:
+          ARMADA_BOOT_FILES: "1"
+          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+          COSIGN_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
           IMAGE: ${{ steps.image.outputs.image }}
           IMAGE_DIGEST: ${{ inputs.image_digest }}
           REVISION: ${{ steps.revision.outputs.revision }}
@@ -131,17 +211,72 @@ jobs:
           # These step environment variables are passed as quoted Just
           # arguments; the recipe's exported parameters expose them to the
           # shell as quoted variables, and the wrapper validates digest/version
-          # agreement.
+          # agreement. The recipe selects no profile or model, so every
+          # profile registered in the devices config is packaged.
           just build-edl-package "${IMAGE}" "${IMAGE_DIGEST}" "${REVISION}" "${VERSION}"
+
+      - name: Sign and verify universal update descriptor
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+          COSIGN_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mapfile -d '' -t descriptors < <(find output/edl -type f -name '*.zip.update.json' -print0)
+          if [ "${#descriptors[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one *.zip.update.json under output/edl, found ${#descriptors[@]}."
+            exit 1
+          fi
+          descriptor="${descriptors[0]}"
+          cosign sign-blob \
+            --key env://COSIGN_PRIVATE_KEY \
+            --tlog-upload=false \
+            --output-signature "${descriptor}.sig" \
+            "${descriptor}"
+          python3 build_files/make-universal-update-descriptor.py verify \
+            --descriptor "${descriptor}" \
+            --signature "${descriptor}.sig" \
+            --trusted-key system_files/etc/pki/containers/armadaos-freedom.pub
+          # The signature above authenticates these exact bytes. Before upload,
+          # the descriptor must cover exactly the configured install set and
+          # declare both operations. The single package installs every model;
+          # the consumer rejects an offline-upgrade request for a selected
+          # model without the dual-slot backend. A mismatch fails before
+          # upload, so a mislabeled artifact can never be published.
+          python3 - "${descriptor}" <<'PY'
+          import json
+          import sys
+
+          with open("build_files/edl-devices.json", encoding="utf-8") as handle:
+              profiles = json.load(handle).get("profiles")
+          if not isinstance(profiles, dict) or not profiles:
+              raise SystemExit("the devices config has no profiles")
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              document = json.load(handle)
+          supported = document.get("supportedModels")
+          if not isinstance(supported, list) or set(supported) != set(profiles):
+              raise SystemExit(
+                  "the signed descriptor supportedModels must exactly match "
+                  "the configured profiles"
+              )
+          operations = document.get("operations")
+          if not isinstance(operations, list) or not {
+              "install", "offline-upgrade"
+          } <= set(operations):
+              raise SystemExit(
+                  "the signed descriptor must declare install and offline-upgrade"
+              )
+          PY
 
       - name: Upload EDL package to GitHub artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: edl-package-${{ github.run_id }}
+          name: ArmadaOS-Freedom-${{ inputs.version }}-preview
           # Split volumes only: a monolithic *.zip is never published.
           path: |
             output/edl/**/*.zip.[0-9][0-9][0-9]*
             output/edl/**/*.parts.json
+            output/edl/**/*.zip.update.json
+            output/edl/**/*.zip.update.json.sig
             output/edl/**/SHA256SUMS
             output/edl/**/README*
           if-no-files-found: error

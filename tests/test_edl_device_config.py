@@ -19,6 +19,7 @@ import copy
 import importlib.util
 import io
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -49,6 +50,102 @@ TB322FC_PROFILE = {
     "runtimeCmakeArgs": ["-DKSHIM_TB323FU_ANDROID_TOUCH_4M8_TRIAL=OFF"],
     "bootPartitionBytes": BOOT_PARTITION_BYTES,
     "diagnosticMode": "rd-break",
+    "bootRequirements": {
+        "earlyFirmware": [
+            "qcom/gen80000_sqe.fw",
+            "qcom/gen80000_gmu.bin",
+            "qcom/gen80000_aqe.fw",
+            "qcom/sm8750/lenovo/elden/gen80000_zap.mbn",
+            "novatek_ts_csot_3k_fw.bin",
+            "qca/brhbtfw20.tlv",
+            "qca/lenovo/tb322fc/brhbtnv20.bin",
+            "qca/brhperifw20.tlv",
+            "qca/brhperinv20.bin",
+            "qca/tmel_peach_20.elf",
+            "qcom/sm8750/adsp_dtb.b00",
+            "qcom/sm8750/adsp_dtb.b01",
+            "qcom/sm8750/adsp_dtb.b02",
+            "qcom/sm8750/adsp_dtb.mdt",
+            "qcom/sm8750/adsp.b00",
+            "qcom/sm8750/adsp.b01",
+            "qcom/sm8750/adsp.b02",
+            "qcom/sm8750/adsp.b03",
+            "qcom/sm8750/adsp.b04",
+            "qcom/sm8750/adsp.b05",
+            "qcom/sm8750/adsp.b06",
+            "qcom/sm8750/adsp.b07",
+            "qcom/sm8750/adsp.b08",
+            "qcom/sm8750/adsp.b09",
+            "qcom/sm8750/adsp.b10",
+            "qcom/sm8750/adsp.b11",
+            "qcom/sm8750/adsp.b12",
+            "qcom/sm8750/adsp.b13",
+            "qcom/sm8750/adsp.b14",
+            "qcom/sm8750/adsp.b15",
+            "qcom/sm8750/adsp.b16",
+            "qcom/sm8750/adsp.b17",
+            "qcom/sm8750/adsp.b18",
+            "qcom/sm8750/adsp.b19",
+            "qcom/sm8750/adsp.b20",
+            "qcom/sm8750/adsp.b21",
+            "qcom/sm8750/adsp.b22",
+            "qcom/sm8750/adsp.b23",
+            "qcom/sm8750/adsp.b24",
+            "qcom/sm8750/adsp.b25",
+            "qcom/sm8750/adsp.b26",
+            "qcom/sm8750/adsp.b27",
+            "qcom/sm8750/adsp.b28",
+            "qcom/sm8750/adsp.b30",
+            "qcom/sm8750/adsp.b31",
+            "qcom/sm8750/adsp.b32",
+            "qcom/sm8750/adsp.b33",
+            "qcom/sm8750/adsp.b34",
+            "qcom/sm8750/adsp.b35",
+            "qcom/sm8750/adsp.b36",
+            "qcom/sm8750/adsp.b37",
+            "qcom/sm8750/adsp.b38",
+            "qcom/sm8750/adsp.b39",
+            "qcom/sm8750/adsp.b40",
+            "qcom/sm8750/adsp.b41",
+            "qcom/sm8750/adsp.b42",
+            "qcom/sm8750/adsp.b43",
+            "qcom/sm8750/adsp.b44",
+            "qcom/sm8750/adsp.b45",
+            "qcom/sm8750/adsp.b46",
+            "qcom/sm8750/adsp.b47",
+            "qcom/sm8750/adsp.b48",
+            "qcom/sm8750/adsp.b49",
+            "qcom/sm8750/adsp.b50",
+            "qcom/sm8750/adsp.b51",
+            "qcom/sm8750/adsp.b52",
+            "qcom/sm8750/adsp.b53",
+            "qcom/sm8750/adsp.b54",
+            "qcom/sm8750/adsp.b56",
+            "qcom/sm8750/adsp.mdt",
+        ],
+        "earlyDrivers": [
+            "qcom_pil_info",
+            "qcom_common",
+            "qcom_sysmon",
+            "qcom_q6v5",
+            "qcom_q6v5_pas",
+            "novatek-nvt36xxx-spi",
+            "hci_uart",
+            "btqca",
+        ],
+        "firmwareSha256": {
+            "qca/brhbtfw20.tlv": "837aea39d33e95a4ba272ef2a2306e5ecf9848853332d2f7b8002901d6af771d",
+            "qca/lenovo/tb322fc/brhbtnv20.bin": "f91354b0872f1f7680142df6852b2c8e67e3151ee2ad406b3d183a2fb539702e",
+            "qca/brhperifw20.tlv": "9a8de09a127a5943f8c23d4ee6005531b900f085740a292c9ab5a20e76db6cb5",
+            "qca/brhperinv20.bin": "3c73215352ba6422a9f2639124d27f64ec83a4d2aa91b388439ca88ea31098d0",
+            "qca/tmel_peach_20.elf": "a175c8d9d0e6b38b5ae23ff0175da795b14b8268919463d2b6e1cb2bfeebc9f8",
+        },
+        "moduleAliases": {
+            "hci_uart": [
+                "of:N*T*Cqcom,wcn7861-bt",
+            ],
+        },
+    },
 }
 
 TB323FU_PROFILE = {
@@ -66,9 +163,80 @@ TB323FU_PROFILE = {
     "runtimeCmakeArgs": ["-DKSHIM_TB323FU_ANDROID_TOUCH_4M8_TRIAL=ON"],
     "bootPartitionBytes": BOOT_PARTITION_BYTES,
     "diagnosticMode": "verbose",
+    "bootRequirements": {
+        "earlyFirmware": [
+            "qcom/gen80200_sqe.fw",
+            "qcom/gen80200_gmu.bin",
+            "qcom/gen80200_aqe.fw",
+            "qcom/kaanapali/Lenovo/baldur/gen80200_zap.mbn",
+            "novatek/novatek_ts_fw.bin",
+        ],
+        "earlyDrivers": [
+            "qcom_pil_info",
+            "qcom_common",
+            "qcom_sysmon",
+            "qcom_q6v5",
+            "qcom_q6v5_pas",
+            "nt36536_ts",
+        ],
+        "firmwareSha256": {
+            "qcom/kaanapali/Lenovo/baldur/gen80200_zap.mbn": "2d56c203d49492363c5458812d8da41a3e6a8949f62b72f090653b4897f1013a",
+            "novatek/novatek_ts_fw.bin": "a374ce0856f9e61bd62de955e93d2585963a0636ff7390de2248386e896c114f",
+        },
+    },
 }
 
-REAL_PROFILES = {"TB322FC": TB322FC_PROFILE, "TB323FU": TB323FU_PROFILE}
+TB710FU_PROFILE = {
+    "displayName": "Lenovo Xiaoxin Pad Pro GT",
+    "compatible": {"soc": "SM8650", "device": "tb710fu"},
+    "dtb": "qcom/sm8650-lenovo-tb710fu.dtb",
+    "required": ["lenovo,tb710fu", "qcom,sm8650"],
+    "forbidden": [
+        "lenovo,elden",
+        "lenovo,tb322fc",
+        "lenovo,baldur",
+        "lenovo,tb323fu",
+        "qcom,sm8750",
+        "qcom,sm8850",
+        "qcom,kaanapali",
+    ],
+    "extraArgs": ["clk_ignore_unused", "pd_ignore_unused", "regulator_ignore_unused"],
+    "runtimeConfig": "configs/tb710fu_android_defconfig",
+    "runtimeCmakeArgs": ["-DKSHIM_TB323FU_ANDROID_TOUCH_4M8_TRIAL=OFF"],
+    "bootPartitionBytes": BOOT_PARTITION_BYTES,
+    "diagnosticMode": "rd-break",
+    "bootRequirements": {
+        "earlyFirmware": [
+            "qcom/sm8650/xiaoxin/gt/adsp.mbn",
+            "qcom/sm8650/xiaoxin/gt/adsp_dtb.mbn",
+            "qcom/sm8650/xiaoxin/gt/cdsp.mbn",
+            "qcom/sm8650/xiaoxin/gt/cdsp_dtb.mbn",
+            "qca/hmtbtfw20.tlv",
+            "qca/hmtnv20.bin",
+        ],
+        "earlyDrivers": [
+            "qcom_pil_info",
+            "qcom_common",
+            "qcom_sysmon",
+            "qcom_q6v5",
+            "qcom_q6v5_pas",
+            "hci_uart",
+            "btqca",
+        ],
+        "firmwareSha256": {
+            "qcom/sm8650/xiaoxin/gt/adsp.mbn": "cc8b25cc2216b276dba53fec5ca0f50440f725f9fc83a531dec4ffbab02c3c88",
+            "qcom/sm8650/xiaoxin/gt/adsp_dtb.mbn": "6eef7a5884cecb80830f9bdbb5806b86cf2e6ac1339d4891149614687aa2ed78",
+            "qcom/sm8650/xiaoxin/gt/cdsp.mbn": "4c88e5dcc3abe8fb4f359bebdea5426baa20a3bc8373a71f61a8c02ffda37d07",
+            "qcom/sm8650/xiaoxin/gt/cdsp_dtb.mbn": "ce7e069492f88573229894d01db4b32048e37feff9a9eb8f55bf8d3689f4da84",
+        },
+    },
+}
+
+REAL_PROFILES = {
+    "TB322FC": TB322FC_PROFILE,
+    "TB323FU": TB323FU_PROFILE,
+    "TB710FU": TB710FU_PROFILE,
+}
 
 TEST_THIRD_PROFILE = {
     "displayName": "Synthetic Test Device",
@@ -264,7 +432,7 @@ class RealConfigurationTests(TempConfigMixin, unittest.TestCase):
 
     def test_document_keeps_json_lists_and_model_order(self):
         document = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-        self.assertEqual(list(document["profiles"]), ["TB322FC", "TB323FU"])
+        self.assertEqual(list(document["profiles"]), ["TB322FC", "TB323FU", "TB710FU"])
         for name, profile in document["profiles"].items():
             with self.subTest(profile=name):
                 for field in ("required", "forbidden", "extraArgs", "runtimeCmakeArgs"):
@@ -276,9 +444,10 @@ class RealConfigurationTests(TempConfigMixin, unittest.TestCase):
         configuration = HELPER.load_configuration(CONFIG_PATH)
         self.assertEqual(configuration["schemaVersion"], SCHEMA_VERSION)
         self.assertEqual(configuration["runtimeSource"], RUNTIME_SOURCE)
-        self.assertEqual(list(configuration["profiles"]), ["TB322FC", "TB323FU"])
+        self.assertEqual(list(configuration["profiles"]), ["TB322FC", "TB323FU", "TB710FU"])
         self.assertEqual(configuration["profiles"]["TB322FC"], TB322FC_PROFILE)
         self.assertEqual(configuration["profiles"]["TB323FU"], TB323FU_PROFILE)
+        self.assertEqual(configuration["profiles"]["TB710FU"], TB710FU_PROFILE)
 
     def test_load_configuration_preserves_list_order(self):
         configuration = HELPER.load_configuration(CONFIG_PATH)
@@ -295,13 +464,64 @@ class RealConfigurationTests(TempConfigMixin, unittest.TestCase):
             TB323FU_PROFILE["runtimeCmakeArgs"],
         )
 
+    def test_tb322fc_declares_every_committed_adsp_firmware(self):
+        configuration = HELPER.load_configuration(CONFIG_PATH)
+        declared = set(configuration["profiles"]["TB322FC"]["bootRequirements"]["earlyFirmware"])
+        firmware_root = REPO_ROOT / "system_files" / "usr" / "lib" / "firmware"
+        adsp_dir = firmware_root / "qcom" / "sm8750"
+        committed_paths = [adsp_dir / "adsp.mdt", adsp_dir / "adsp_dtb.mdt"]
+        committed_paths.extend(adsp_dir.glob("adsp.b[0-9][0-9]"))
+        committed_paths.extend(adsp_dir.glob("adsp_dtb.b[0-9][0-9]"))
+        committed = {
+            path.relative_to(firmware_root).as_posix()
+            for path in committed_paths
+            if path.is_file()
+        }
+        self.assertTrue(committed, "expected committed ADSP firmware files")
+        self.assertIn("qcom/sm8750/adsp.mdt", committed)
+        self.assertIn("qcom/sm8750/adsp_dtb.mdt", committed)
+        self.assertEqual(sorted(committed - declared), [])
+
+    def test_tb710fu_early_dsp_firmware_matches_committed_bundle(self):
+        # remoteproc (qcom_q6v5_pas) probes in the initramfs and requests the ADSP/CDSP images once;
+        # without them there the DSPs stay offline (no battery, sound or sensors) until started by hand.
+        configuration = HELPER.load_configuration(CONFIG_PATH)
+        boot = configuration["profiles"]["TB710FU"]["bootRequirements"]
+        bundle = REPO_ROOT / "devices" / "lenovo-tb710fu" / "firmware"
+        sums = {}
+        for line in (bundle / "SHA256SUMS").read_text().splitlines():
+            digest, name = line.split(maxsplit=1)
+            sums[name] = digest
+        dsp = sorted(
+            name for name in sums
+            if re.fullmatch(r"qcom/sm8650/xiaoxin/gt/[ac]dsp(_dtb)?\.mbn", name)
+        )
+        self.assertEqual(len(dsp), 4)
+        self.assertEqual(sorted(set(dsp) - set(boot["earlyFirmware"])), [])
+        for name in dsp:
+            self.assertEqual(boot["firmwareSha256"].get(name), sums[name], name)
+        self.assertIn("qcom_q6v5_pas", boot["earlyDrivers"])
+
+    def test_tb710fu_early_bluetooth_firmware(self):
+        # The shared initramfs carries hci_uart/btqca (TB322FC needs them early), so the WCN7850 is set up
+        # there too and requests its patch and NVM once; without them hci0 comes up with the ROM placeholder
+        # address before bluetoothd starts (#233).
+        configuration = HELPER.load_configuration(CONFIG_PATH)
+        boot = configuration["profiles"]["TB710FU"]["bootRequirements"]
+        for name in ("qca/hmtbtfw20.tlv", "qca/hmtnv20.bin"):
+            self.assertIn(name, boot["earlyFirmware"])
+        for driver in ("hci_uart", "btqca"):
+            self.assertIn(driver, boot["earlyDrivers"])
+
 
 class SelectionTests(unittest.TestCase):
     def setUp(self):
         self.configuration = HELPER.load_configuration(CONFIG_PATH)
 
     def test_default_selects_every_model_in_configuration_order(self):
-        self.assertEqual(HELPER.select_models(self.configuration), ("TB322FC", "TB323FU"))
+        self.assertEqual(
+            HELPER.select_models(self.configuration), ("TB322FC", "TB323FU", "TB710FU")
+        )
 
     def test_single_model_selection(self):
         self.assertEqual(HELPER.select_models(self.configuration, ["TB323FU"]), ("TB323FU",))
@@ -400,7 +620,7 @@ class CliTests(TempConfigMixin, unittest.TestCase):
     def test_models_lists_every_selected_id(self):
         code, stdout, _stderr = _run_cli(["--config", self._config(), "--format", "models"])
         self.assertEqual(code, 0)
-        self.assertEqual(stdout.splitlines(), ["TB322FC", "TB323FU"])
+        self.assertEqual(stdout.splitlines(), ["TB322FC", "TB323FU", "TB710FU"])
 
     def test_models_lists_a_synthetic_third_profile(self):
         config = self._synthetic_third_config()
@@ -453,6 +673,7 @@ class CliTests(TempConfigMixin, unittest.TestCase):
             [
                 "TB322FC\tconfigs/tb322fc_android_defconfig",
                 "TB323FU\tconfigs/tb323fu_unified_defconfig",
+                "TB710FU\tconfigs/tb710fu_android_defconfig",
             ],
         )
 
@@ -553,7 +774,11 @@ class CliTests(TempConfigMixin, unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(
             stdout.splitlines(),
-            ["Lenovo Legion Y700 Gen 4 (TB322FC)", "Lenovo Legion Y700 Gen 5 (TB323FU)"],
+            [
+                "Lenovo Legion Y700 Gen 4 (TB322FC)",
+                "Lenovo Legion Y700 Gen 5 (TB323FU)",
+                "Lenovo Xiaoxin Pad Pro GT (TB710FU)",
+            ],
         )
 
     def test_readme_includes_a_synthetic_third_profile(self):

@@ -23,3 +23,27 @@ to a commit, or `armada` if it's original; a URL source with no `notes` is verba
 - `patches/0009-sm8850-battery-and-thermal-sensors.patch`
   source: armada
   Original SM8850 battery/thermal adaptation, introduced in this maintenance repo by commit 9a2e8a346f5dd8e11f093fcf95b841f1eb1a8614.
+
+- `patches/0010-msm-global-gpu-metrics.patch`
+  source: armada
+  Use the MSM driver's cumulative whole-GPU busy-time counter, report unavailable
+  counters as N/A, read the highest GPU thermal sensor, and hide absent GPU fans.
+  Requires the matching kernel `gpu_busy_time_ns` ABI. The busy-time percentage
+  measures time executing GPU work, not shader occupancy or peak throughput.
+
+- `patches/0011-battery-percent-prefer-capacity.patch`
+  source: armada
+  Prefer the kernel capacity reading on single-battery systems and bound raw
+  fallback percentages. Keep the existing multi-battery aggregation path.
+
+- `patches/0012-msm-hide-unavailable-power-voltage.patch`
+  source: armada
+  Hide MSM DPU GPU power and voltage fields when their hwmon sources are absent.
+  Preserve the existing display behavior of other GPU backends.
+
+- `patches/0013-mangoapp-throttle-overlay-to-one-render-per-game-frame.patch`
+  source: https://github.com/flightlessmango/MangoHud/commit/2c1dc5283c045e9a7e424dc913fbafcdcc7e3be1
+  notes: Verbatim Armada patch 0009, numbered after the Freedom telemetry patches.
+
+- `patches/0014-msm-report-gpu-memory.patch`
+  source: https://github.com/armada-os/armada/blob/011cf22bc996bcc76a68a147ad836a943c31b51d/packages/mangohud/patches/0010-msm-report-gpu-memory.patch

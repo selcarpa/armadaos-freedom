@@ -1,6 +1,9 @@
 # armada-kernel patch series - applied top-to-bottom; `#` lines and anything
 # after a `#` are ignored.
 
+# ============== Host tools ==============
+0001-tools-add-128-bit-integer-types-for-arm64-uapi.patch
+
 # ============== Display / DRM ==============
 0002-qcom-dispcc-sm8550-Fix-disp_cc_mdss_mdp_clk_src.patch
 0004-drm-msm-a6xx-Enable-IFPC-on-Adreno-740.patch
@@ -111,6 +114,7 @@
 # ============== SoC / Platform ==============
 20260424_neil_armstrong_arm64_dts_qcom_sm8_456_50_add_missing_cx_power_domain_to_gcc.patch
 v9_20260729_qualcomm_crypto_qce_runtime_pm_interconnect.patch
+0569-soc-qcom-smp2p-reset-inbound-state-only-on-restart.patch
 0504-mailbox-qcom-ipcc-mask-summary-irq-for-suspend-to-ram.patch
 0505-msm_gem-lock-before-put_iova_spaces.patch
 0204-thermal-qcom-tsens-mask-lower-threshold-irqs-across-suspend.patch
@@ -120,6 +124,14 @@ v9_20260729_qualcomm_crypto_qce_runtime_pm_interconnect.patch
 0535-scsi-ufs-core-fast-abort-unsupported-query-idns.patch
 0536-scsi-ufs-core-dynamically-disable-timestamp-on-unsupported-devices.patch
 0537-scsi-ufs-core-fix-clock-scaling-command-deadlock.patch
+0538-scsi-ufs-core-keep-internal-commands-dispatchable-during-error-handling.patch
+0539a-scsi-ufs-core-restore-jiffies-conversion-of-device-management-timeouts.patch
+0539b-scsi-ufs-core-remove-an-always-false-WARN_ONCE.patch
+0539c-scsi-ufs-core-add-a-helper-for-clearing-outstanding_reqs.patch
+0539d-scsi-ufs-core-fix-double-completion-in-ufshcd_clear_lu_cmds.patch
+0539e-scsi-ufs-core-fix-double-release-in-ufshcd_eh_timed_out.patch
+0539f-scsi-ufs-core-remove-completed-without-interrupt-path-in-ufshcd_abort.patch
+0539g-scsi-ufs-core-do-not-release-a-reserved-request-in-ufshcd_abort.patch
 0512-PCI-qcom-skip-L23-ready-poll-on-SM8550.patch
 0513-PCI-qcom-honour-an-opp-suspend-opp-as-the-non-s2ram-memory-floor.patch
 0522-PCI-host-common-let-only-endpoints-veto-d3cold.patch
@@ -144,6 +156,10 @@ v9_20260729_qualcomm_crypto_qce_runtime_pm_interconnect.patch
 1020-wifi-ath12k-send-the-computed-scan-priority-to-the-f.patch
 1021-wifi-ath12k-convert-scan-timeout-to-wiphy-delayed-work.patch
 
+# ============== Video decode ==============
+1030-media-iris-send-the-stream-POC-type.patch
+1031-media-iris-stop-AV1-tier-overwriting-HEVC-tier.patch
+
 # ============== System tweaks ==============
 0500-ROCKNIX-set-boot-fanspeed.patch
 0501-ROCKNIX-fix-wifi-and-bt-mac.patch
@@ -151,6 +167,7 @@ v9_20260729_qualcomm_crypto_qce_runtime_pm_interconnect.patch
 0901-power-supply-qcom-battmgr-fix-charge-unit.patch
 0902-power-supply-qcom-battmgr-expose-charge-now.patch
 0903-power-supply-qcom-battmgr-expose-the-charge-current-limit.patch
+0904-power-supply-qcom-battmgr-report-charge-threshold-set-failures.patch
 0540-arm64-signal-reapply-the-ssbs-policy-on-sigreturn.patch
 
 # ============== SM8650 (AYANEO Pocket S2, KONKR Pocket FIT) ==============
@@ -255,6 +272,7 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0165-input-touchscreen-NT36536-host-download-SPI-driver-N.patch
 0166-input-nt36536-fixes-for-tb323fu.patch
 0167-input-nt36536-make-the-pen-a-tablet-libinput-accepts.patch
+0167-input-nt36536-fix-panel-suspend-and-resume.patch
 
 # ============== SM8850 Kaanapali Baldur panels (Lenovo Y700 Gen5 / TB323FU) ==============
 0168-clk-qcom-dispcc-kaanapali-solve-display-artifacts-at.patch
@@ -283,6 +301,7 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0189-Bluetooth-qca-baldur-brahma.patch
 0190-drm-msm-baldur-vfp-switch.patch
 0191-drm-msm-baldur-idle-refresh.patch
+0191a-drm-msm-dpu-baldur-idle-refresh-timeouts.patch
 0192-usb-baldur-runtime-pm.patch
 0193-drm-msm-baldur-new-state-bandwidth.patch
 0194-wifi-ath12k-baldur-rx-panic.patch
@@ -299,11 +318,20 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0205-drm-msm-defer-ring-and-vm-free-with-rcu.patch
 0206-drm-msm-adreno-release-autosuspend-on-cleanup.patch
 0207-thermal-step-wise-release-cleared-trip-vote.patch
-0208-input-aw86927-accept-aw86937.patch
+0207a-thermal-disable-passive-trip-votes.patch
+0208a-Input-aw86927-fix-the-7-V-boost-reference-for-AW8693.patch
+0208b-Input-aw86927-widen-the-AW86938-boost-mode-mask.patch
+0208c-dt-bindings-input-awinic-aw86927-document-the-AW8693.patch
+0208d-Input-aw86927-add-support-for-Awinic-AW86937.patch
+0208e-Input-aw86927-handle-the-AW8693X-play-and-boost-regi.patch
+0208f-Input-aw86927-stop-playback-over-suspend-and-on-shut.patch
+0208g-Input-aw86927-retry-playback-after-failed-suspend.patch
 0209-leds-rgb-add-aw22127-driver.patch
+0209a-arm64-dts-qcom-kaanapali-gcc-cx-domain.patch
 0210-drm-msm-snapshot-sspp-rec-blocks.patch
 0211-clk-qcom-kaanapali-fix-pcie-rscc-enable-bits.patch
 0212-clk-qcom-kaanapali-force-pcie-pipe-memory.patch
+0212a-clk-qcom-kaanapali-force-ufs-axi-memory.patch
 0213-clk-qcom-branch-clear-enable-on-failure.patch
 0214-pci-qcom-baldur-disable-slot-hotplug-capabilities.patch
 0215-phy-qcom-qmp-combo-add-kaanapali-usb3-dp.patch
@@ -313,9 +341,16 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0219-drm-msm-dp-reset-sink-link-capabilities.patch
 0220-drm-msm-dp-baldur-balance-plugged-runtime-pm.patch
 0221-drm-msm-dp-baldur-retrain-after-quick-replug.patch
+0221a-usb-typec-fsa4480-keep-usb2-in-dp-only.patch
+0221b-arm64-dts-qcom-kaanapali-qmp-dp-mode-switch.patch
+0221c-usb-dwc3-qcom-restore-utmi-pipe-clock.patch
+0221d-dt-bindings-usb-qcom-dwc3-mode-switch.patch
+0221e-usb-dwc3-qcom-dp-only-utmi-pipe-clock.patch
 0222-arm64-dts-qcom-kaanapali-describe-ufs-mcq.patch
 0223-Bluetooth-qca-baldur-preserve-configured-address.patch
 0224-drm-msm-dpu-sm8850-inline-rotation.patch
+0225-drm-msm-sm8850-output-lut.patch
+0226-drm-msm-whole-gpu-busy-time.patch
 
 # ============== SM8650 Lenovo Xiaoxin Pad Pro GT (TB710FU) ==============
 # Authored against the full Armada set above, so this section follows all of it.
@@ -339,6 +374,36 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
 0744-ASoC-qcom-q6apm-four-speakers.patch
 0745-ASoC-dt-bindings-qcom-sm8250-add-tb710fu-card.patch
 0746-ASoC-qcom-sc8280xp-add-tb710fu-card.patch
+0227-Bluetooth-qca-add-WCN7861-peripheral-setup.patch
+0228-drm-msm-dpu-qseed-v11-rotation-boundaries.patch
+0229-drm-msm-dpu-program-source-split-order.patch
+0230-drm-msm-dpu-elden-candidate-performance.patch
+0232-drm-msm-dpu-elden-final-atomic-bandwidth.patch
+0234-drm-msm-dpu-qseed-v11-reflected-fetch.patch
+
+# SM8750 Elden camera dependencies must bind before NoC sync_state can run.
+0240-media-camss-unwind-power-and-stream-failures.patch
+0241-media-camss-add-sm8750-csid980-capture.patch
+0242-media-i2c-add-y700-camera-sensors-and-vcm.patch
+0243-regulator-add-wl2868c-camera-pmic.patch
+0244-dt-bindings-sm8750-camera-interconnect-contract.patch
+0245-media-i2c-check-camera-power-cleanup.patch
+0246-clk-qcom-gdsc-unwind-partial-registration.patch
+0247-clk-qcom-sm8750-titan-top-minimum-icc.patch
+0248-regulator-wl2868c-control-output-lifecycle.patch
+0249-leds-qcom-flash-fix-v4l2-release.patch
+0250-clk-qcom-limit-camera-icc-to-elden.patch
+0251-regulator-wl2868c-harden-control-and-output-writes.patch
+0252-regulator-report-consumer-disable-status.patch
+0253-media-fix-y700-camera-power-and-subdev-lifetime.patch
+0254-clk-qcom-retry-idle-gdsc-interconnect-votes.patch
+0255-clk-qcom-gcc-sm8750-retain-usb-power-domains.patch
+0256-power-supply-battmgr-elden-ibus-total.patch
+0257-power-supply-battmgr-elden-usb-input-power.patch
+
+0750-ASoC-qcom-harden-audioreach-teardown.patch
+0752-ASoC-dpcm-defer-route-update-after-failed-hw-free.patch
+0258-power-supply-battmgr-elden-charge-protection-switch.patch
 
 # ============== SM8250 Xiaomi Pad 5 Pro (elish) touch ==============
 0760-input-nt36536-request-irq-gpio-as-input.patch

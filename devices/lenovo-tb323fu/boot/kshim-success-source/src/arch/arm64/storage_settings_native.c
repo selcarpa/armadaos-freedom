@@ -17,16 +17,22 @@ static uint32_t TestPerformed;
 static int TestStatus;
 static uint64_t now_ms(void *ctx) { (void)ctx;return get_current_time(); }
 static void delay_us(void *ctx,uint32_t us) { (void)ctx;(void)delay(us); }
-static const struct kshim_ufs_ops Ops={
+static struct kshim_ufs_ops Ops={
     .read32=storage_ufs_native_read32,.write32=storage_ufs_native_write32,
     .sync_device=storage_ufs_native_sync_device,.sync_cpu=storage_ufs_native_sync_cpu,
     .now_ms=now_ms,.delay_us=delay_us,.manage_link=true
 };
+/* Boards with a measured native UFS/SMMU profile and an installer-provisioned
+ * ARMADA_BACKUP descriptor carrying their board id. */
+static bool native_board(uint32_t board)
+{
+    return board==DEVICE_BOARD_TB322FC || board==DEVICE_BOARD_TB323FU ||
+           board==DEVICE_BOARD_TB710FU;
+}
 static int preflight(void *ctx,uint64_t *physical)
 {
     const struct kshim_ufs_settings *b=ctx;
-    if ((b->board!=DEVICE_BOARD_TB322FC && b->board!=DEVICE_BOARD_TB323FU) ||
-        arm64_read_cntfrq()==0) return KSHIM_UFS_UNSUPPORTED;
+    if (!native_board(b->board) || arm64_read_cntfrq()==0) return KSHIM_UFS_UNSUPPORTED;
     int rc=storage_ufs_native_dma_address(Arena,sizeof(Arena),physical);
     if (rc) return rc;
     storage_probe_native_capture((enum device_board)b->board,&Fresh);
@@ -38,12 +44,15 @@ int storage_settings_native_open(enum device_board actual_board,
 {
     if (!kshim_ufs_settings_handoff_safe(&Backend)) return KSHIM_UFS_QUARANTINED;
     TestPerformed=0;TestStatus=0;
-    if (actual_board!=DEVICE_BOARD_TB322FC && actual_board!=DEVICE_BOARD_TB323FU) {
+    if (!native_board((uint32_t)actual_board)) {
         Backend.board=(uint32_t)actual_board;
         Backend.load_status=KSHIM_UFS_UNSUPPORTED;
         Backend.settings.source=KSHIM_SETTINGS_NONE;
         return KSHIM_UFS_UNSUPPORTED;
     }
+    /* SM8650 reports CAP.LSDBS although its firmware runs the legacy
+     * doorbell (measured: UTRL running, MCQ config off). */
+    Ops.broken_lsdbs_cap=actual_board==DEVICE_BOARD_TB710FU;
     int rc=kshim_ufs_settings_open(&Backend,&Ops,Arena,(uint32_t)actual_board,
                                      preflight,&Backend,defaults);
 #if defined(CONFIG_KSHIM_SETTINGS_SAVE_TEST) && CONFIG_KSHIM_SETTINGS_SAVE_TEST
@@ -95,4 +104,128 @@ bool storage_settings_native_handoff_safe(void)
 int storage_settings_native_export(void *fdt)
 {
     return storage_settings_export(fdt,&Backend,TestPerformed,TestStatus);
+}
+bool storage_settings_native_ab_supported(void)
+{
+    return Backend.preflight && native_board(Backend.board)
+        && kshim_ufs_settings_handoff_safe(&Backend);
+}
+static int ab_transaction(struct kshim_ab_status *status,bool change,
+                          bool mark_success,unsigned target,
+                          unsigned expected_current)
+{
+    if(!storage_settings_native_ab_supported())return KSHIM_UFS_UNSUPPORTED;
+    bool restore_off=!kshim_mmu_is_enabled();
+    if(restore_off && (!kshim_mmu_root_table() || kshim_mmu_enable_current_cpu())){
+        Backend.begin_status=KSHIM_UFS_UNSUPPORTED;
+        return KSHIM_UFS_UNSUPPORTED;
+    }
+    int rc=mark_success
+        ?kshim_ufs_settings_ab_mark_success(&Backend,expected_current)
+        :kshim_ufs_settings_ab(&Backend,status,change,target,expected_current);
+    if(!kshim_ufs_settings_handoff_safe(&Backend))return KSHIM_UFS_QUARANTINED;
+    if(restore_off && kshim_mmu_prepare_handoff()){
+        Backend.unsafe=1;
+        return KSHIM_UFS_QUARANTINED;
+    }
+    return rc;
+}
+int storage_settings_native_ab_status(struct kshim_ab_status *status)
+{
+    return ab_transaction(status,false,false,0,0);
+}
+int storage_settings_native_ab_select(unsigned target,unsigned expected_current)
+{
+    struct kshim_ab_status status;
+    return ab_transaction(&status,true,false,target,expected_current);
+}
+int storage_settings_native_ab_mark_success(unsigned expected_current)
+{
+    if(expected_current>1)return KSHIM_STORAGE_ARG;
+    struct kshim_ab_status status;
+    return ab_transaction(&status,true,true,0,expected_current);
+}
+int storage_settings_native_trial_load(struct kshim_update_trial *record,
+                                       unsigned *selected)
+{
+    if(!record || !selected)return KSHIM_STORAGE_ARG;
+    if(!storage_settings_native_ab_supported())return KSHIM_UFS_UNSUPPORTED;
+    bool restore_off=!kshim_mmu_is_enabled();
+    if(restore_off && (!kshim_mmu_root_table() || kshim_mmu_enable_current_cpu())){
+        Backend.begin_status=KSHIM_UFS_UNSUPPORTED;
+        return KSHIM_UFS_UNSUPPORTED;
+    }
+    struct kshim_update_trial local;
+    unsigned local_selected=0;
+    int rc=kshim_ufs_settings_trial_load(&Backend,&local,&local_selected);
+    if(!kshim_ufs_settings_handoff_safe(&Backend))return KSHIM_UFS_QUARANTINED;
+    if(restore_off && kshim_mmu_prepare_handoff()){
+        Backend.unsafe=1;
+        return KSHIM_UFS_QUARANTINED;
+    }
+    if(rc)return rc;
+    *record=local;
+    *selected=local_selected;
+    return 0;
+}
+int storage_settings_native_trial_save(uint64_t expected_sequence,
+                                       const struct kshim_update_trial *next,
+                                       unsigned *written)
+{
+    if(!next || !written)return KSHIM_STORAGE_ARG;
+    if(!storage_settings_native_ab_supported())return KSHIM_UFS_UNSUPPORTED;
+    bool restore_off=!kshim_mmu_is_enabled();
+    if(restore_off && (!kshim_mmu_root_table() || kshim_mmu_enable_current_cpu())){
+        Backend.begin_status=KSHIM_UFS_UNSUPPORTED;
+        return KSHIM_UFS_UNSUPPORTED;
+    }
+    unsigned local_written=0;
+    int rc=kshim_ufs_settings_trial_save(&Backend,expected_sequence,next,
+                                         &local_written);
+    if(!kshim_ufs_settings_handoff_safe(&Backend))return KSHIM_UFS_QUARANTINED;
+    if(restore_off && kshim_mmu_prepare_handoff()){
+        Backend.unsafe=1;
+        return KSHIM_UFS_QUARANTINED;
+    }
+    if(rc)return rc;
+    *written=local_written;
+    return 0;
+}
+
+int storage_settings_native_read_boot(int (*reader)(const struct kshim_blockdev *, void *), void *ctx)
+{
+    if(!reader)return KSHIM_STORAGE_ARG;
+    if(!device_board_has_disk_boot((enum device_board)Backend.board))return KSHIM_UFS_UNSUPPORTED;
+    bool restore_off=!kshim_mmu_is_enabled();
+    if(restore_off && (!kshim_mmu_root_table() || kshim_mmu_enable_current_cpu())){
+        Backend.begin_status=KSHIM_UFS_UNSUPPORTED;
+        return KSHIM_UFS_UNSUPPORTED;
+    }
+    int rc=kshim_ufs_settings_read_boot(&Backend,reader,ctx);
+    if(!kshim_ufs_settings_handoff_safe(&Backend))return KSHIM_UFS_QUARANTINED;
+    if(restore_off && kshim_mmu_prepare_handoff()){
+        Backend.unsafe=1;
+        return KSHIM_UFS_QUARANTINED;
+    }
+    return rc;
+}
+
+int storage_settings_native_log_boot(uint32_t target, uint32_t phase,
+                                    int32_t status)
+{
+    if(Backend.board!=DEVICE_BOARD_TB322FC && Backend.board!=DEVICE_BOARD_TB323FU &&
+       Backend.board!=DEVICE_BOARD_TB710FU)return KSHIM_UFS_UNSUPPORTED;
+    if(!storage_settings_native_ab_supported())return KSHIM_UFS_UNSUPPORTED;
+    bool restore_off=!kshim_mmu_is_enabled();
+    if(restore_off && (!kshim_mmu_root_table() || kshim_mmu_enable_current_cpu())){
+        Backend.begin_status=KSHIM_UFS_UNSUPPORTED;
+        return KSHIM_UFS_UNSUPPORTED;
+    }
+    int rc=kshim_ufs_settings_log_boot(&Backend,target,phase,status);
+    if(!kshim_ufs_settings_handoff_safe(&Backend))return KSHIM_UFS_QUARANTINED;
+    if(restore_off && kshim_mmu_prepare_handoff()){
+        Backend.unsafe=1;
+        return KSHIM_UFS_QUARANTINED;
+    }
+    return rc;
 }

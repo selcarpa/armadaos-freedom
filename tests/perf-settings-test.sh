@@ -52,6 +52,8 @@ printf '{"global":{}}\n' > "$TWEAKS_FIXTURE"
 }
 
 python3 - "$ROOT" "$WORK" <<'PYEOF'
+import configparser
+import contextlib
 import importlib.machinery
 import importlib.util
 import json
@@ -86,10 +88,14 @@ def check(name, condition):
 
 
 def load_script(name):
+    # armada-powerd is owned by Freedom Control and the old root copy is gone,
+    # so load the canonical file the image actually installs.
+    base = (os.path.join(ROOT, "decky/freedom-control/system_files/usr/libexec/armada")
+            if name == "armada-powerd" else LIBEXEC)
     spec = importlib.util.spec_from_loader(
         name.replace("-", "_"),
         importlib.machinery.SourceFileLoader(
-            name.replace("-", "_"), os.path.join(LIBEXEC, name)),
+            name.replace("-", "_"), os.path.join(base, name)),
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -97,7 +103,9 @@ def load_script(name):
 
 
 ENV = {"ARMADA_BIG_CORES": "3-7", "ARMADA_PRIME_CORES": "7", "ARMADA_LITTLE_CORES": "0-2"}
-ALL = ap.online_cpus()
+# Saved before the eight-core provider is bound below: the kernel-facing probe
+# and the real-affinity block must keep seeing this machine's CPUs.
+real_online_cpus = ap.online_cpus
 
 # --- armada_perf: cpulist grammar -------------------------------------------
 check("parse order preserved", ap.parse_cpulist("7,3-5") == [7, 3, 4, 5])
@@ -110,6 +118,20 @@ with _mock.patch("builtins.open", _mock.mock_open(read_data="0,3-7\n")):
 with _mock.patch("builtins.open", side_effect=OSError):
     check("online cpus fallback", ap.online_cpus() ==
           sorted(os.sched_getaffinity(0) | set(range(os.cpu_count() or 1))))
+
+# The policy, IRQ and manager units below assert the shipped eight-core
+# profile (3-7/6-7 presets), so bind a deterministic full set instead of the
+# runner's CPU count: a 4-CPU CI host has no cpu5-7. The reader itself was
+# exercised unpatched above; the affinity block rebinds real_online_cpus.
+ALL = list(range(8))
+
+
+def profile_online_cpus():
+    return list(ALL)
+
+
+ap.online_cpus = profile_online_cpus
+
 for bad in ("3,3", "a", "5-3", "1-x"):
     try:
         ap.parse_cpulist(bad)
@@ -161,7 +183,7 @@ check("factory gamescope policy loaded",
       factory_global["gamescopeVulkanRealtime"] is True)
 check("factory scheduler loaded", factory_global["scheduler"] is None)
 check("factory thunk defaults loaded",
-      set(factory_global["thunks"]) == {"Vulkan", "GL", "drm", "WaylandClient", "asound"} and
+      set(factory_global["thunks"]) == {"Vulkan", "GL", "drm"} and
       all(factory_global["thunks"].values()))
 factory_perf = ap.sanitize_perf(factory_tweaks["global"], ENV)
 check("gamescope nice defaults to -20",
@@ -243,9 +265,39 @@ finally:
     else:
         os.environ["PATH"] = saved_path
 
+# --- armada-game-launch: appid() skips literal "0" -------------------------
+saved_appid = {k: os.environ.get(k) for k in
+               ("STEAM_COMPAT_APP_ID", "SteamAppId", "SteamGameId")}
+try:
+    for k in saved_appid:
+        os.environ.pop(k, None)
+    os.environ["STEAM_COMPAT_APP_ID"] = "0"
+    check("non-Steam compat id 0 ignored", launch.appid() is None)
+    os.environ["SteamAppId"] = "111"
+    check("SteamAppId fallback after compat 0", launch.appid() == "111")
+    os.environ["STEAM_COMPAT_APP_ID"] = "0"
+    os.environ["SteamAppId"] = "111"
+    os.environ["SteamGameId"] = "222"
+    check("compat 0 falls to SteamAppId priority", launch.appid() == "111")
+    os.environ.pop("SteamAppId", None)
+    check("compat 0 falls to SteamGameId", launch.appid() == "222")
+    os.environ["STEAM_COMPAT_APP_ID"] = "999"
+    os.environ["SteamAppId"] = "111"
+    os.environ["SteamGameId"] = "222"
+    check("nonzero compat id takes priority", launch.appid() == "999")
+finally:
+    for k, v in saved_appid.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+
 base_fex = os.path.join(WORK, "base-fex.json")
 with open(base_fex, "w") as f:
-    json.dump({"Config": {"TSOEnabled": "1"}, "ThunksDB": {"Vulkan": 1, "GL": 1}}, f)
+    # an older bundled Config.json: the unsupported thunks are still advertised
+    json.dump({"Config": {"TSOEnabled": "1"},
+               "ThunksDB": {"Vulkan": 1, "GL": 1, "drm": 1,
+                            "asound": 1, "WaylandClient": 1}}, f)
 launch.BASE_FEX_CONFIG = __import__("pathlib").Path(base_fex)
 profiles = {
     "default": {"config": {"Multiblock": "0"}},
@@ -267,8 +319,47 @@ _, with_perf = fex_result({"fexProfile": "default", "cores": "big", "nice": -5,
                            "env": {"X": "1"}, "wineTopology": False})
 check("FEX config unaffected by perf keys", plain == with_perf)
 check("FEX config content sane", plain["Config"]["Multiblock"] == "0")
+check("generated config writes supported states plus unsupported zero keys",
+      plain["ThunksDB"] == {"Vulkan": 1, "GL": 1, "drm": 1,
+                            "asound": 0, "WaylandClient": 0})
+_, legacy_thunks = fex_result({"fexProfile": "default", "thunks": {"asound": True, "WaylandClient": True}})
+check("legacy thunk settings cannot re-enable unsupported thunks",
+      legacy_thunks["ThunksDB"] == plain["ThunksDB"])
 check("missing profile uses safety fallback",
       launch.resolve_fex_config({}, profiles)["Multiblock"] == "0")
+check("thunks missing from the base FEX config become explicit zero keys",
+      launch.thunk_settings({"thunks": {"asound": True}}, {"GL": 1}) ==
+      {"GL": 1, "asound": 0, "WaylandClient": 0})
+
+check("thunk settings override base FEX config defaults",
+      launch.thunk_settings({"thunks": {"Vulkan": True}}, {"Vulkan": 0, "GL": 1, "drm": 0}) ==
+      {"Vulkan": 1, "GL": 1, "drm": 0, "asound": 0, "WaylandClient": 0})
+
+launch.armada_fex_thunks.OVERLAYS = pathlib.Path(ROOT) / "system_files/usr/share/armada/fex-thunk-overlays.json"
+fex_tool = pathlib.Path(WORK) / "FEX-Emu"
+steam_db = fex_tool / "usr/share/fex-emu/ThunksDB.json"
+steam_db.parent.mkdir(parents=True)
+(fex_tool / "fex-compat-tool").touch()
+steam_db.write_text(json.dumps({"DB": {
+    "Vulkan": {"Library": "libvulkan-guest.so", "Overlay": ["@PREFIX_LIB@/libvulkan.so.1", "@HOME@/pinned"]},
+    "cuda": {"Library": "libcuda-guest.so", "Overlay": ["@PREFIX_LIB@/libcuda.so"]}}}))
+compat = pathlib.Path(WORK) / "compatdata" / "620"
+game_db = compat / "fex-emu" / "ThunksDB.json"
+def install_db(tools):
+    launch.install_steam_thunk_db({"STEAM_COMPAT_DATA_PATH": str(compat), "STEAM_COMPAT_TOOL_PATHS": tools})
+    return json.loads(game_db.read_text())["DB"] if game_db.exists() else None
+check("no thunk DB for games not on Steam's FEX", install_db(f"{WORK}/Proton") is None)
+db = install_db(f"{WORK}/Proton:{fex_tool}")
+check("game thunk DB holds only Armada's thunks plus extra library dirs",
+      list(db) == ["Vulkan"] and "@HOME@/pinned" in db["Vulkan"]["Overlay"] and
+      "/usr/lib/libvulkan.so.1" in db["Vulkan"]["Overlay"])
+text, missing = launch.armada_fex_thunks.merged_text(steam_db)
+check("full merge keeps other thunks and reports missing ones",
+      "cuda" in json.loads(text)["DB"] and missing == ["GL", "drm"])
+steam_db.write_text("{")
+with contextlib.suppress(ValueError):
+    install_db(str(fex_tool))
+check("unreadable Steam DB removes the game's copy", not game_db.exists())
 
 # --- armada-game-launch: Turnip driver selection -----------------------------
 turnip_root = pathlib.Path(WORK) / "turnip"
@@ -423,41 +514,56 @@ finally:
     os.environ["HOME"] = saved_home
 
 # --- armada-game-launch: explicit affinity reset ----------------------------
+# This block is a real kernel round-trip (no mocked get/setaffinity): masks and
+# topology strings are derived from the CPUs this process may actually use, so
+# a 1/2/4-CPU cpuset passes without requiring eight host CPUs.
 saved = os.sched_getaffinity(0)
+eligible = sorted(set(saved) & set(real_online_cpus())) or sorted(saved)
+ap.online_cpus = lambda: list(eligible)
 topology_keys = ("WINE_CPU_TOPOLOGY", "PROTON_CPU_TOPOLOGY")
 saved_topology = {key: os.environ[key] for key in topology_keys if key in os.environ}
 try:
-    restricted = set(list(saved)[:2]) if len(saved) > 2 else saved
+    restricted = set(eligible[:2]) if len(eligible) > 2 else set(eligible)
+    # reversed order, strict subset when the cpuset allows it, so the derived
+    # topology order and the applied mask are both observable
+    selected = ([eligible[-1]] + eligible[:-2] if len(eligible) > 2
+                else [eligible[-1]] + eligible[:-1])
+    selected_list = ",".join(map(str, selected))
+    selected_topology = f"{len(selected)}:{','.join(map(str, selected))}"
+    pinned = eligible[-2:]
+    pinned_list = ap.format_cpulist(pinned)
     os.sched_setaffinity(0, restricted)
     for key in topology_keys:
         os.environ.pop(key, None)
     launch.apply_perf({}, None)  # session socket warning on stderr is fine
     check("wrapper resets inherited mask", os.sched_getaffinity(0) == set(ap.online_cpus()))
     check("no topology without cores", all(key not in os.environ for key in topology_keys))
-    launch.apply_perf({"cores": "7,3-6"}, None)
-    check("ordered topology derived", os.environ.get("WINE_CPU_TOPOLOGY") == "5:7,3,4,5,6")
+    launch.apply_perf({"cores": selected_list}, None)
+    check("ordered topology derived", os.environ.get("WINE_CPU_TOPOLOGY") == selected_topology)
     check("Proton override matches Wine topology",
-          os.environ.get("PROTON_CPU_TOPOLOGY") == "5:7,3,4,5,6")
-    check("cores mask applied", os.sched_getaffinity(0) == {3, 4, 5, 6, 7})
+          os.environ.get("PROTON_CPU_TOPOLOGY") == selected_topology)
+    check("cores mask applied", os.sched_getaffinity(0) == set(selected))
     for key in topology_keys:
         os.environ.pop(key, None)
-    launch.apply_perf({"cores": "big", "scheduler": "cosmos"}, None)
+    os.sched_setaffinity(0, restricted)
+    launch.apply_perf({"cores": selected_list, "scheduler": "cosmos"}, None)
     check("cosmos skips hard mask", os.sched_getaffinity(0) == set(ap.online_cpus()))
     # a malformed env name must not abort the rest of the launch path
     os.sched_setaffinity(0, restricted)
     os.environ.pop("GOODVAR", None)
-    launch.apply_perf({"env": {"BAD=NAME": "x", "GOODVAR": "1"}, "cores": "7,3-6"}, None)
+    launch.apply_perf({"env": {"BAD=NAME": "x", "GOODVAR": "1"}, "cores": selected_list}, None)
     check("bad env entry contained", os.environ.get("GOODVAR") == "1")
-    check("launch path survives bad env", os.sched_getaffinity(0) == {3, 4, 5, 6, 7})
+    check("launch path survives bad env", os.sched_getaffinity(0) == set(selected))
     os.environ.pop("GOODVAR", None)
+    first, second = selected[0], selected[-1]
     for explicit in (
-            {"WINE_CPU_TOPOLOGY": "2:6,7"},
-            {"PROTON_CPU_TOPOLOGY": "2:7,6"},
-            {"WINE_CPU_TOPOLOGY": "1:6", "PROTON_CPU_TOPOLOGY": "1:7"}):
+            {"WINE_CPU_TOPOLOGY": f"2:{second},{first}"},
+            {"PROTON_CPU_TOPOLOGY": f"2:{first},{second}"},
+            {"WINE_CPU_TOPOLOGY": f"1:{first}", "PROTON_CPU_TOPOLOGY": f"1:{second}"}):
         for source in ("inherited", "settings"):
             for key in topology_keys:
                 os.environ.pop(key, None)
-            settings = {"cores": "7,3-6"}
+            settings = {"cores": selected_list}
             if source == "inherited":
                 os.environ.update(explicit)
             else:
@@ -468,15 +574,17 @@ try:
                   all(os.environ.get(key) == explicit.get(key, expected) for key in topology_keys))
     for key in topology_keys:
         os.environ.pop(key, None)
-    launch.apply_perf({"cores": "6-7", "wineTopology": False}, None)
+    launch.apply_perf({"cores": pinned_list, "wineTopology": False}, None)
     check("disabled topology exports neither variable",
           all(key not in os.environ for key in topology_keys))
-    check("disabled topology still pins cores", os.sched_getaffinity(0) == {6, 7})
+    check("disabled topology still pins cores", os.sched_getaffinity(0) == set(pinned))
 finally:
     os.sched_setaffinity(0, saved)
     for key in topology_keys:
         os.environ.pop(key, None)
     os.environ.update(saved_topology)
+    # back to the eight-core profile for the IRQ/manager 3-7 assertions
+    ap.online_cpus = profile_online_cpus
 
 # --- device-env: topology emission + empty-override semantics ---------------
 device_env_script = os.path.join(ROOT, "system_files/usr/libexec/armada/device-env")
@@ -500,16 +608,41 @@ check("device-env Gen4 big", gen4.get("ARMADA_BIG_CORES") == "0-7")
 check("device-env Gen4 prime", gen4.get("ARMADA_PRIME_CORES") == "6-7")
 check("device-env Gen4 little unrestricted", gen4.get("ARMADA_LITTLE_CORES") == "''")
 check("device-env Gen4 irq unrestricted", gen4.get("ARMADA_IRQ_CORES") == "''")
+check("device-env Gen4 middle", gen4.get("ARMADA_MIDDLE_CORES") == "0-5")
+check("device-env Odin3 has no middle group", odin3.get("ARMADA_MIDDLE_CORES") == "''")
+gen5 = {
+    "ARMADA_BIG_CORES": "0-7", "ARMADA_MIDDLE_CORES": "0-5", "ARMADA_PRIME_CORES": "6-7",
+}
+for device, topology in (("Gen4", gen4), ("Gen5", gen5)):
+    check(f"{device} big preference selects only middle cores",
+          ap.sanitize_perf({"cores": "big", "gamescopeCores": "big"}, topology) ==
+          {"cores": list(range(6)), "gamescopeCores": list(range(6))})
+    check(f"{device} all and prime retain their masks",
+          ap.sanitize_perf({"cores": "all", "gamescopeCores": "prime"}, topology) ==
+          {"cores": ALL, "gamescopeCores": [6, 7]})
+    check(f"{device} custom core order is preserved",
+          ap.resolve_cores("7,2-4", topology) == [7, 2, 3, 4])
+check("Odin3 still resolves the broad big group",
+      ap.resolve_cores("big", {"ARMADA_BIG_CORES": odin3["ARMADA_BIG_CORES"]}) == ALL)
 # The profile must not hard-assign CPU vars, so custom and explicitly empty
 # environment overrides survive.
 gen4_override = run_device_env("Lenovo Legion Y700 Gen4", {
     "ARMADA_BIG_CORES": "4-7", "ARMADA_PRIME_CORES": "7",
-    "ARMADA_LITTLE_CORES": "", "ARMADA_IRQ_CORES": "",
+    "ARMADA_MIDDLE_CORES": "", "ARMADA_LITTLE_CORES": "", "ARMADA_IRQ_CORES": "",
 })
 check("device-env Gen4 custom big survives",
       gen4_override.get("ARMADA_BIG_CORES") == "4-7")
 check("device-env Gen4 custom prime survives",
       gen4_override.get("ARMADA_PRIME_CORES") == "7")
+check("device-env Gen4 explicit-empty middle falls back to configured big",
+      gen4_override.get("ARMADA_MIDDLE_CORES") == "''" and
+      ap.resolve_cores("big", dict(gen4_override, ARMADA_MIDDLE_CORES="")) == [4, 5, 6, 7])
+with _mock.patch.dict(os.environ, {
+    "ARMADA_DEVICE_DIR": devices_dir, "ARMADA_MODEL": "Lenovo Legion Y700 Gen4",
+    "ARMADA_MIDDLE_CORES": "5,0-4",
+}), _mock.patch.object(ap, "DEVICE_ENV_HELPER", device_env_script):
+    check("device-env Gen4 explicit middle order survives",
+          ap.resolve_cores("big") == [5, 0, 1, 2, 3, 4])
 check("device-env Gen4 explicit-empty little survives",
       gen4_override.get("ARMADA_LITTLE_CORES") == "''")
 check("device-env Gen4 explicit-empty irq survives",
@@ -576,7 +709,28 @@ parsed = power.parse_config()
  suspend_config, system_config) = parsed
 check("factory default profile", default_profile == "balanced")
 check("factory has 3 fan curves", len(fan_curves) == 3)
-check("profiles keep governor", profile_config["performance"]["cpu_governor"] == "performance")
+# The shipped file is the source of truth for governors: read it with a plain
+# INI parser and require the daemon's view to reproduce it, so a factory edit
+# cannot leave a stale literal behind in this test.
+factory_raw = configparser.ConfigParser()
+factory_raw.read(factory)
+check("profile governors roundtrip the shipped config",
+      {name: profile_config[name]["cpu_governor"] for name in
+       ("eco", "balanced", "performance", "extreme")} ==
+      {name: factory_raw.get(f"profile.{name}", "cpu_governor") for name in
+       ("eco", "balanced", "performance", "extreme")})
+check("eco and performance share a governor, extreme does not",
+      profile_config["eco"]["cpu_governor"] ==
+      profile_config["performance"]["cpu_governor"] and
+      profile_config["extreme"]["cpu_governor"] !=
+      profile_config["performance"]["cpu_governor"])
+check("factory cpu_max tiers roundtrip and stay strictly ascending",
+      [profile_config[name]["cpu_max"] for name in
+       ("eco", "balanced", "performance", "extreme")] ==
+      [float(factory_raw.get(f"profile.{name}", "cpu_max")) for name in
+       ("eco", "balanced", "performance", "extreme")] and
+      profile_config["eco"]["cpu_max"] < profile_config["balanced"]["cpu_max"]
+      < profile_config["performance"]["cpu_max"] < profile_config["extreme"]["cpu_max"])
 check("no [system] -> irq auto", system_config["irq_cores"] == "auto")
 check("underclock tables parsed", "SM8550" in underclocks and "SM8750" in underclocks)
 
@@ -920,11 +1074,19 @@ finally:
 sys.path.insert(0, os.path.join(ROOT, "decky/freedom-control/decky/armada-control/py_modules"))
 from armada_control import power as plugin_power
 
-plugin_power.FACTORY_POWER_CONFIG = plugin_power.Path(factory)
-plugin_power.POWER_CONFIG = plugin_power.Path(os.path.join(WORK, "etc-armada-power.conf"))
+plugin_power.FACTORY_POWER_CONFIG = pathlib.Path(factory)
+plugin_power.POWER_CONFIG = pathlib.Path(os.path.join(WORK, "etc-armada-power.conf"))
 data = plugin_power.parse_power()
 factory_data = plugin_power.parse_power(plugin_power.FACTORY_POWER_CONFIG)
-check("governor exposed in parse", data["profiles"]["eco"]["cpu_governor"] == "conservative")
+check("plugin exposes the shipped eco governor unmodified",
+      data["profiles"]["eco"]["cpu_governor"] ==
+      factory_raw.get("profile.eco", "cpu_governor") ==
+      factory_data["profiles"]["eco"]["cpu_governor"])
+check("plugin keeps the factory eco/performance/extreme split",
+      data["profiles"]["eco"]["cpu_governor"] ==
+      data["profiles"]["performance"]["cpu_governor"] and
+      data["profiles"]["extreme"]["cpu_governor"] !=
+      data["profiles"]["performance"]["cpu_governor"])
 
 # untouched config renders no /etc profile sections (factory keeps tracking /usr)
 rendered = plugin_power.render_power(data, factory_data)

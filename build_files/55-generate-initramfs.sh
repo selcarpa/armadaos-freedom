@@ -10,17 +10,59 @@ IMG="/usr/lib/modules/${KVER}/initramfs.img"
 # dracut-install aborts resolving /root without the target.
 mkdir -p /var/roothome
 
+BOOT_HELPER=/ctx/build_files/edl_boot_requirements.py
+CONFIG=/ctx/build_files/edl-devices.json
+
+firmware_text="$(python3 "${BOOT_HELPER}" --config "${CONFIG}" --root / --kver "${KVER}" --format firmware)"
+firmware=()
+if [ -n "${firmware_text}" ]; then
+    mapfile -t firmware <<< "${firmware_text}"
+fi
+
+drivers_text="$(python3 "${BOOT_HELPER}" --config "${CONFIG}" --root / --kver "${KVER}" --format drivers)"
+drivers=()
+if [ -n "${drivers_text}" ]; then
+    mapfile -t drivers <<< "${drivers_text}"
+fi
+
+optional_args=()
+if [ "${#firmware[@]}" -gt 0 ]; then
+    optional_args+=(--install "${firmware[*]}")
+fi
+if [ "${#drivers[@]}" -gt 0 ]; then
+    optional_args+=(--add-drivers "${drivers[*]}")
+fi
+
+# Modules proven out of scope for supported Freedom setups: no supported
+# network-root, VM, LVM/RAID, NVDIMM, FIPS/Clevis or agent-root unlock path.
+# --no-hostonly would otherwise pull PC/network helpers from the builder host.
+# Do not add crypt/dm, kernel-modules or kernel-modules-extra here: block root
+# and the explicit earlyDrivers (btqca/hci_uart) still need them installed.
+omitted_modules=(
+    network-manager network net-lib kernel-network-modules
+    nfs cifs qemu qemu-net virtiofs lvm mdraid nvdimm
+    fips fips-crypto-policies
+    clevis clevis-pin-file clevis-pin-null clevis-pin-sss
+    clevis-pin-tang clevis-pin-tpm2
+    fido2 pkcs11 tpm2-tss systemd-pcrphase walinuxagent
+)
+omit_args=(--omit "${omitted_modules[*]}")
+
 # --xz: the Zstd default exceeds the 96MiB Android boot partition envelope;
 # XZ keeps the early CPIO bytes and main CPIO content unchanged.
+# --no-early-microcode: ARM64-only images have no x86 microcode to load.
 dracut \
     --force \
     --no-hostonly \
     --reproducible \
     --xz \
+    --no-early-microcode \
     --kver "${KVER}" \
     --add ostree \
     --add armada-splash \
     --add armada-ostree-fallback \
+    "${omit_args[@]}" \
+    "${optional_args[@]}" \
     "${IMG}" "${KVER}"
 
 # dracut drops modules silently: fail the build rather than ship without.
@@ -33,6 +75,8 @@ required=(
     usr/libexec/armada/device-env \
     usr/share/armada/splash/splash.asp \
     usr/libexec/armada/armada-ostree-fallback \
+    usr/libexec/armada/armada-bound-deployment \
+    var/lib/dracut/hooks/pre-mount/90-armada-diagnostic-return.sh \
     usr/lib/systemd/system/ostree-prepare-root.service.d/armada-fallback.conf \
     usr/lib/ostree/ostree-prepare-root
 )
@@ -60,5 +104,7 @@ if ! lsinitrd "${IMG}" | awk '
     dracut --list-modules --kver "${KVER}" | grep -i armada || true
     exit 1
 fi
+
+python3 "${BOOT_HELPER}" --config "${CONFIG}" --kver "${KVER}" --initrd "${IMG}" --root / --format verify
 
 echo "initramfs generated for ${KVER} with armada-splash"

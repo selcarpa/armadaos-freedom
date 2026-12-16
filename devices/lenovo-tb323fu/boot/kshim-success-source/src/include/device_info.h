@@ -25,6 +25,8 @@
  *     "qcom,sm8750" (the trusted Linux TB322FC reference), or the alternate
  *     strict stock fingerprint described below.
  *   - DEVICE_BOARD_TB323FU: exact "lenovo,tb323fu" or exact "lenovo,baldur".
+ *   - DEVICE_BOARD_TB710FU: exact "lenovo,tb710fu" (the Linux reference), or
+ *     the strict stock fingerprint described below.
  *   - DEVICE_BOARD_ELISH: the single documented model-text exception. The
  *     Xiaomi ABL runtime DT carries no "xiaomi,elish" root entry; it advertises
  *     the Kona MTP reference board ("qcom,kona-mtp") and puts the codename in
@@ -44,10 +46,18 @@
  * runtime FDT stays unverified, any unmatched generic-SoC tree stays UNKNOWN,
  * and a mere standby panel never counts.
  *
+ * The strict TB710FU stock fingerprint uses the same active-reference shape:
+ * an exact root "qcom,pineapple" or "qcom,pineapplep" with no SM8750- or
+ * SM8850-family marker, whose primary display resolves to the enabled
+ * "qcom,mdss_dsi_nt36532_wqhd_dual_dsi_dsc_vid" node with the exact panel name
+ * "nt36532_wqhd_dual_dsi_dsc_vid". Lenovo's stock SM8650 overlays carry no
+ * Lenovo compatible, so the generic Pineapple root alone never names a board.
+ *
  * The SoC is classified independently from exact entries:
  *   - DEVICE_SOC_SM8750: "qcom,sun", "qcom,sunp" or "qcom,sm8750".
  *   - DEVICE_SOC_SM8850: "qcom,canoe", "qcom,canoep", "qcom,kaanapali" or
  *     "qcom,sm8850".
+ *   - DEVICE_SOC_SM8650: "qcom,pineapple", "qcom,pineapplep" or "qcom,sm8650".
  *   - DEVICE_SOC_SM8250: "qcom,sm8250" or any compatible entry beginning with
  *     the "qcom,kona" family prefix (Kona is SM8250; the ABL runtime DT uses
  *     "qcom,kona-mtp").
@@ -77,13 +87,27 @@ enum device_board {
     DEVICE_BOARD_UNKNOWN = 0,
     DEVICE_BOARD_TB322FC,
     DEVICE_BOARD_TB323FU,
+    DEVICE_BOARD_TB710FU,
     DEVICE_BOARD_ELISH,
 };
+
+/*
+ * Boards with the ARMADA_BOOT disk boot: the launcher loads the signed Linux
+ * kernel, initramfs and board DTB from ARMADA_BOOT (board id = the enum value,
+ * the same id the signed boot manifest carries).  Keep in sync with disk_boot
+ * in system_files/usr/lib/armada/updates/models.py.
+ */
+static inline bool device_board_has_disk_boot(enum device_board board)
+{
+    return board == DEVICE_BOARD_TB322FC || board == DEVICE_BOARD_TB323FU ||
+           board == DEVICE_BOARD_TB710FU;
+}
 
 enum device_soc {
     DEVICE_SOC_UNKNOWN = 0,
     DEVICE_SOC_SM8750,
     DEVICE_SOC_SM8850,
+    DEVICE_SOC_SM8650,
     DEVICE_SOC_SM8250,
 };
 

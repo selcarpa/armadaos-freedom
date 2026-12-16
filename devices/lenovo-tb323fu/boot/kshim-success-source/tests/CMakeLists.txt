@@ -112,6 +112,8 @@ kshim_test(crdk_poll_test crdk_poll_test.c)
 target_link_libraries(crdk_poll_test PRIVATE crdk)
 kshim_test(dt_handoff_test dt_handoff_test.c)
 target_link_libraries(dt_handoff_test PRIVATE kshim_dt)
+kshim_test(boot_disk_memory_test boot_disk_memory_test.c "${KSHIM_ROOT}/src/dt/boot_disk_memory.c" "${KSHIM_ROOT}/src/arch/arm64/boot_disk_stage.c")
+target_link_libraries(boot_disk_memory_test PRIVATE kshim_dt)
 kshim_test(initrd_test initrd_test.c)
 target_link_libraries(initrd_test PRIVATE kshim_dt)
 kshim_test(dt_handoff_reservations_test dt_handoff_reservations_test.c)
@@ -233,6 +235,12 @@ kshim_test(dt_phandle_scan_test phandle_scan_test.c)
 target_link_libraries(dt_phandle_scan_test PRIVATE kshim_dt)
 target_link_options(dt_phandle_scan_test PRIVATE -Wl,--wrap=fdt_getprop)
 
+# Indexed phandle lookup: wrap fdt_next_node to observe that bulk indexed
+# lookups never walk the tree.
+kshim_test(dt_phandle_index_test phandle_index_test.c)
+target_link_libraries(dt_phandle_index_test PRIVATE kshim_dt)
+target_link_options(dt_phandle_index_test PRIVATE -Wl,--wrap=fdt_next_node)
+
 kshim_test(dt_probe_report_test probe_report_test.c)
 target_link_libraries(dt_probe_report_test PRIVATE kshim_dt)
 
@@ -296,6 +304,7 @@ kshim_test(boot_settings_test boot_settings_test.c
 # gate with the debug console forced off.
 kshim_test(platform_settings_menu_test platform_menu_test.c)
 target_compile_definitions(platform_settings_menu_test PRIVATE
+    CONFIG_KSHIM_UFS_SETTINGS=1
     CONFIG_KSHIM_MENU_SESSION_SETTINGS=1
     CONFIG_KSHIM_MENU_LANGUAGE_SWITCH=1
     CONFIG_KSHIM_MENU_ADVANCED_ACTIONS=1
@@ -418,6 +427,8 @@ target_include_directories(console_disabled_test BEFORE PRIVATE
 target_link_libraries(console_disabled_test PRIVATE crdk)
 
 kshim_test(storage_block_test storage_block_test.c "${KSHIM_ROOT}/src/core/storage_block.c")
+kshim_test(storage_ab_test storage_ab_test.c "${KSHIM_ROOT}/src/core/storage_ab.c"
+    "${KSHIM_ROOT}/src/core/storage_block.c")
 kshim_test(storage_config_test storage_config_test.c "${KSHIM_ROOT}/src/core/storage_block.c"
     "${KSHIM_ROOT}/src/core/storage_config.c")
 kshim_test(storage_probe_test storage_probe_test.c "${KSHIM_ROOT}/src/drivers/storage_probe.c")
@@ -475,9 +486,15 @@ foreach(target platform_menu_test platform_menu_no_power_test platform_menu_cons
         "${KSHIM_ROOT}/src/core/storage_config.c" "${KSHIM_ROOT}/src/core/storage_block.c")
 endforeach()
 
+kshim_test(update_trial_test update_trial_test.c "${KSHIM_ROOT}/src/core/update_trial.c" "${KSHIM_ROOT}/src/core/storage_block.c")
+kshim_test(update_trial_policy_test update_trial_policy_test.c "${KSHIM_ROOT}/src/core/update_trial.c" "${KSHIM_ROOT}/src/core/storage_block.c")
+kshim_test(update_trial_store_test update_trial_store_test.c "${KSHIM_ROOT}/src/core/update_trial.c" "${KSHIM_ROOT}/src/core/storage_block.c" "${KSHIM_ROOT}/src/core/storage_config.c" "${KSHIM_ROOT}/src/core/update_trial_store.c")
+kshim_test(update_binding_test update_binding_test.c "${KSHIM_ROOT}/src/core/update_binding.c")
+kshim_test(update_trial_boot_test update_trial_boot_test.c "${KSHIM_ROOT}/src/core/update_trial_boot.c" "${KSHIM_ROOT}/src/core/update_binding.c" "${KSHIM_ROOT}/src/core/update_trial.c" "${KSHIM_ROOT}/src/core/storage_block.c")
 kshim_test(storage_ufs_settings_test storage_ufs_settings_test.c
     "${KSHIM_ROOT}/src/core/storage_settings.c"
-    "${KSHIM_ROOT}/src/core/storage_config.c" "${KSHIM_ROOT}/src/core/storage_block.c")
+    "${KSHIM_ROOT}/src/core/storage_config.c" "${KSHIM_ROOT}/src/core/storage_block.c"
+    "${KSHIM_ROOT}/src/core/update_trial.c" "${KSHIM_ROOT}/src/core/update_trial_store.c")
 
 target_sources(storage_ufs_settings_test PRIVATE "${KSHIM_ROOT}/src/drivers/storage_ufs_settings.c")
 
@@ -496,3 +513,12 @@ target_link_libraries(android_touch_spi_trial_test PRIVATE kshim_dt)
 add_test(NAME android_touch_profile_test
     COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/android_touch_profile_test.py"
         --cc "${CMAKE_C_COMPILER}" --crdk-include "${CRDK_ROOT}/Include")
+
+# --- ext4 read-only boot image test (build target only; no CTest entry here) ---
+add_executable(boot_ext4_test
+    ${CMAKE_CURRENT_SOURCE_DIR}/boot_ext4_test.c
+    ${KSHIM_ROOT}/src/core/boot_ext4.c
+    ${KSHIM_ROOT}/src/core/storage_block.c
+)
+target_compile_options(boot_ext4_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+target_include_directories(boot_ext4_test PRIVATE ${KSHIM_ROOT}/src/include)

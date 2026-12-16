@@ -11,9 +11,18 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 BOOTSTRAP="$ROOT/system_files/usr/libexec/armada/desktop-bootstrap"
 LIB="$ROOT/system_files/usr/lib/armada/desktop-bootstrap-lib"
 DEVICE_ENV="$ROOT/system_files/usr/libexec/armada/device-env"
-DEVICES_DIR="$ROOT/system_files/usr/lib/armada/devices"
 TEST_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TEST_ROOT"' EXIT
+
+# device-env reads defaults.conf and the selected profile from one directory.
+# Assemble the shipped profiles and overlay the canonical FreedomControl
+# profile, which the image takes from the plugin source rather than the base
+# device tree.
+DEVICES_DIR="$TEST_ROOT/devices"
+mkdir -p "$DEVICES_DIR"
+cp "$ROOT"/system_files/usr/lib/armada/devices/*.conf "$DEVICES_DIR"/
+cp "$ROOT"/decky/freedom-control/system_files/usr/lib/armada/devices/lenovo-tb323fu.conf \
+    "$DEVICES_DIR"/
 
 IDENTITY_CALIBRATION='1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1'
 TOUCHSCREEN='NVTCapacitiveTouchScreen'
@@ -36,7 +45,7 @@ assert_contains() {
     fi
 }
 
-# Runs the real device-env against the repository profiles and prints one
+# Runs the real device-env against the assembled profiles and prints one
 # emitted variable value. device-env formats every value with printf %q, so the
 # selected value is decoded by a trusted Bash evaluation of that escaped text
 # (an empty value arrives as '' and must decode back to empty). A variable that
@@ -91,6 +100,9 @@ odin_touchscreen="$(device_env_value 'AYN Odin 2' ARMADA_PRIMARY_TOUCHSCREEN)"
 assert_eq "$(device_env_value 'AYN Odin 2' ARMADA_DEVICE_ID)" ayn-odin-2 'odin device id'
 assert_eq "$odin_calibration" '' 'odin calibration empty'
 assert_eq "$odin_touchscreen" '' 'odin touchscreen empty'
+assert_eq "$(device_env_value 'AYN Odin 2' ARMADA_GAMEMODE_PEN_TOUCH)" '' 'odin pen bridge off'
+assert_eq "$(device_env_value 'AYN Odin 2' ARMADA_GAMEMODE_AUTOROTATE)" 0 'odin game mode autorotate off'
+assert_eq "$(device_env_value 'Lenovo Legion Tab Y700 5th Gen' ARMADA_GAMEMODE_PEN_TOUCH)" '' 'tb323fu pen bridge off'
 
 # --- device-env: Lenovo Legion Y700 Gen4 devicetree identification ----------
 # The Gen4 board is identified from a real devicetree directory: an exact
@@ -144,10 +156,10 @@ assert_eq "$(dt_value ARMADA_DEVICE_ID)" lenovo-tb322fc 'elden compatible device
 assert_eq "$(dt_value ARMADA_DEVICE_NAME)" 'Lenovo Legion Y700 Gen4' 'elden compatible device name'
 assert_eq "$(dt_value ARMADA_SOC_CLASS)" SM8750 'elden compatible soc class'
 assert_eq "$(dt_value ARMADA_PRIMARY_TOUCHSCREEN)" "$TOUCHSCREEN" 'elden compatible touchscreen'
-# Orientation and calibration defaults stay unchanged, but Gen4 uses the
-# accepted rotation shader fallback.
-assert_eq "$(dt_value ARMADA_PANEL_ORIENTATION)" normal 'elden orientation default'
-assert_eq "$(dt_value ARMADA_GAMESCOPE_USE_ROTATION_SHADER)" 1 'elden rotation shader fallback'
+# Game Mode starts in fixed landscape-right using DPU rotation; the desktop
+# calibration contract remains independent of the Game Mode orientation.
+assert_eq "$(dt_value ARMADA_PANEL_ORIENTATION)" right 'elden orientation default'
+assert_eq "$(dt_value ARMADA_GAMESCOPE_USE_ROTATION_SHADER)" 0 'elden DPU rotation default'
 assert_eq "$(dt_value ARMADA_DESKTOP_TOUCHSCREEN_CALIBRATION)" '' 'elden calibration empty'
 
 # The exact entry also matches when it is not the first compatible.
@@ -191,7 +203,10 @@ assert_eq "$(dt_value ARMADA_SOC_CLASS)" SM8650 'tb710fu soc class'
 assert_eq "$(dt_value ARMADA_PRIMARY_TOUCHSCREEN)" "$TOUCHSCREEN" 'tb710fu touchscreen'
 assert_eq "$(dt_value ARMADA_BUILTIN_GAMEPAD)" 0 'tb710fu has no built-in gamepad'
 assert_eq "$(dt_value ARMADA_PANEL_ORIENTATION)" normal 'tb710fu orientation default'
+assert_eq "$(dt_value ARMADA_GAMESCOPE_USE_ROTATION_SHADER)" 1 'tb710fu composes rotation (DPU rotation fails with -E2BIG)'
 assert_eq "$(dt_value ARMADA_DESKTOP_TOUCHSCREEN_CALIBRATION)" '' 'tb710fu calibration empty'
+assert_eq "$(dt_value ARMADA_GAMEMODE_PEN_TOUCH)" NVTCapacitivePen 'tb710fu game mode pen bridge'
+assert_eq "$(dt_value ARMADA_GAMEMODE_AUTOROTATE)" 1 'tb710fu game mode follows the accelerometer'
 write_dt_model 'Some Unrecognized Board'
 write_dt_compatible 'qcom,sm8650' 'lenovo,tb710fu'
 assert_eq "$(dt_value ARMADA_DEVICE_ID)" lenovo-tb710fu 'tb710fu second compatible device id'

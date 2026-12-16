@@ -26,6 +26,11 @@ struct kshim_ufs_ops {
      * the first command; release restores the original state. Boards that
      * already own the link keep it false and retain the legacy semantics. */
     bool manage_link;
+    /* Opt-in, default false: ignore CAP.LSDBS (bit 29, "legacy single
+     * doorbell not supported"). Qualcomm SM8550-family hosts, SM8650
+     * included, set it although they run the legacy doorbell; Linux treats
+     * them with UFSHCD_QUIRK_BROKEN_LSDBS_CAP. MCQ mode must still be off. */
+    bool broken_lsdbs_cap;
 };
 /* Link state for the opt-in manage_link path. phase is 0 when no link work
  * ran, 1 while querying the entry state, 2 while exiting HIBERN8, 3 while
@@ -78,6 +83,9 @@ struct kshim_ufs_lun {
 int kshim_ufs_claim(struct kshim_ufs_host *, const struct kshim_ufs_ops *,
                     void *arena, size_t arena_bytes, uint64_t dma_address);
 int kshim_ufs_nop(struct kshim_ufs_host *);
+/* bBootLunEn: 1 selects Boot LU A, 2 selects Boot LU B. */
+int kshim_ufs_get_boot_lun(struct kshim_ufs_host *, uint32_t *);
+int kshim_ufs_set_boot_lun(struct kshim_ufs_host *, uint32_t);
 /* Explicit opt-in device power preparation: call only after a successful
  * claim and NOP, and always pair with release. It never runs from claim or
  * open_lun. ACTIVE returns immediately with no power command; SLEEP and

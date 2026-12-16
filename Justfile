@@ -1,6 +1,6 @@
 export image_name := env("IMAGE_NAME", "armada")
 export default_tag := env("DEFAULT_TAG", "latest")
-export bib_image := env("BIB_IMAGE", "quay.io/centos-bootc/bootc-image-builder:latest")
+export bib_image := env("BIB_IMAGE", "quay.io/centos-bootc/bootc-image-builder@sha256:2b52843ea2bfda73b0a08d97e76b734393b1d3a804681b9fabb26723bd3a2f0b")
 
 import? 'Justfile.local'
 
@@ -23,15 +23,33 @@ check: test
     just --unstable --fmt --check -f Justfile
 
 [group('Test')]
+test-update-deployment:
+    sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B tests/update-deployment-store-test.py
+    sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B tests/update-image-source-test.py
+    sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B tests/update-offline-source-test.py
+    sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B tests/update-offline-image-test.py
+    sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B tests/update-offline-payload-test.py
+    sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B tests/update-deployment-options-test.py
+    sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B tests/update-boot-materials-test.py
+
+[group('Test')]
 test:
     #!/usr/bin/env bash
     set -euo pipefail
     shopt -s nullglob
+    # Exit status 77 is the suite's "skipped: precondition unavailable" code and
+    # exit status 0 is success; only those keep the run going. Any other status
+    # is a real failure, so the loop stops there and exits with that code before
+    # the Python tests run, keeping the first failure from being masked.
     for test_file in tests/*-test.sh; do
         echo "Running test: ${test_file}"
-        bash "${test_file}"
+        bash "${test_file}" || { status=$?; if [[ "${status}" -ne 77 ]]; then echo "FAIL: ${test_file} exited ${status}" >&2; exit "${status}"; fi; echo "Skipped test: ${test_file} (exit 77)"; }
     done
     python3 -m unittest discover -s tests -p test_plugin_sources.py
+    python3 -m unittest discover -s tests -p 'test_decky_*.py'
+    python3 -m unittest discover -s tests -p 'test_update_*.py'
+    python3 tests/organization-migration-test.py
+    python3 tests/ci-signing-test.py
 
 # EDL filesystem tests; needs privileged containers, separate from `just test`
 [group('Test')]
@@ -121,7 +139,7 @@ sudoif command *args:
     sudoif {{ command }} {{ args }}
 
 # Registry holding published package images (override to use a fork's)
-export pkg_registry := env("ARMADA_PKG_REGISTRY", "ghcr.io/mydanyi/armada/pkg")
+export pkg_registry := env("ARMADA_PKG_REGISTRY", "ghcr.io/armadaos-freedom/armada/pkg")
 
 # Registry consulted when a package is absent from pkg_registry
 # (override to use another source)
@@ -135,9 +153,10 @@ package name:
     source packages/toolchain.env
     source packages/mesa-x86/BASE.env
     [ -d "packages/{{ name }}" ] || { echo "unknown package: {{ name }}" >&2; exit 1; }
+    [ ! -f "packages/{{ name }}/RELEASE.env" ] || { echo "{{ name }} is a Store release, not an image package: run packages/build-local.sh {{ name }}" >&2; exit 1; }
     hash="$(packages/package-hash.sh {{ name }})"
     buildah build \
-        -f packages/Containerfile \
+        -f "$(bash packages/package-containerfile.sh "{{ name }}")" \
         --target "out-{{ name }}" \
         --layers \
         --build-arg "BUILDER_IMAGE=${BUILDER_IMAGE}" \
@@ -154,6 +173,7 @@ packages:
     for dir in packages/*/; do
         pkg="$(basename "${dir}")"
         [ -f "${dir}/build.sh" ] || continue
+        [ ! -f "${dir}/RELEASE.env" ] || continue
         echo "==> ${pkg}"
         just package "${pkg}"
     done
@@ -167,6 +187,7 @@ packages-status:
     for dir in packages/*/; do
         pkg="$(basename "${dir}")"
         [ -f "${dir}/build.sh" ] || continue
+        [ ! -f "${dir}/RELEASE.env" ] || continue
         hash="$(packages/package-hash.sh "${pkg}")"
         if podman image exists "localhost/armada/pkg/${pkg}:${hash}" 2>/dev/null; then
             printf '  %-24s %s  local\n' "${pkg}" "${hash}"
@@ -190,17 +211,28 @@ build $target_image=image_name $tag=default_tag:
     #!/usr/bin/env bash
     set -euo pipefail
 
+    REFS="$(mktemp)"
+    BOOT_TOOL_SOURCE="$(mktemp -d _build-boot-tool.XXXXXX)"
+    trap 'rm -f "${REFS}" && rm -rf -- "${BOOT_TOOL_SOURCE}"' EXIT
+
+    BOOT_TOOL_SOURCE_ARGS=()
+    if [[ -n "${ARMADA_BOOT_TOOL_LOCAL_SOURCE:-}" ]]; then
+        BOOT_TOOL_SOURCE_ARGS+=("--local-source" "${ARMADA_BOOT_TOOL_LOCAL_SOURCE}")
+    fi
+    python3 build_files/prepare-boot-tool-source.py \
+        --output "${BOOT_TOOL_SOURCE}" \
+        "${BOOT_TOOL_SOURCE_ARGS[@]}"
+
     # Resolve the latest bundled plugin sources before any package lookup or
     # image build, so the layers never come from a cached earlier resolution.
     python3 build_files/resolve-plugin-sources.py
 
     # Resolve every package to an image: one built locally if present, else
     # the published one for that content hash.
-    REFS="$(mktemp)"
-    trap 'rm -f "${REFS}"' EXIT
     for dir in packages/*/; do
         pkg="$(basename "${dir}")"
         [ -f "${dir}/build.sh" ] || continue
+        [ ! -f "${dir}/RELEASE.env" ] || continue
         hash="$(packages/package-hash.sh "${pkg}")"
         var="$(echo "${pkg}" | tr '[:lower:]-' '[:upper:]_')_REF"
         local_ref="localhost/armada/pkg/${pkg}:${hash}"
@@ -225,6 +257,7 @@ build $target_image=image_name $tag=default_tag:
     [ "${expected}" -eq "${got}" ] || { echo "Containerfile wants ${expected} refs, resolved ${got}" >&2; exit 1; }
 
     ARMADA_VERSION="$(TZ=America/New_York date +%Y%m%d).$(git rev-parse --short HEAD)"
+    ARMADA_REVISION="$(git rev-parse HEAD)"
 
     SECRET_ARGS=()
     if [[ -n "${GITHUB_TOKEN:-}" ]]; then
@@ -233,6 +266,8 @@ build $target_image=image_name $tag=default_tag:
 
     podman build \
         --build-arg "ARMADA_VERSION=${ARMADA_VERSION}" \
+        --build-arg "ARMADA_REVISION=${ARMADA_REVISION}" \
+        --build-arg "BOOT_TOOL_SOURCE=${BOOT_TOOL_SOURCE}" \
         --build-arg-file "${REFS}" \
         "${SECRET_ARGS[@]}" \
         --platform linux/arm64 \
@@ -373,18 +408,23 @@ build-armada-image $target_image=("localhost/" + image_name) $tag=default_tag: (
     fi
     ./post_process/finalize-armada-image.sh output/image/disk.raw
 
-# Build the 9008/EDL package from IMAGE (OCI ref with channel), DIGEST,
-# REVISION and VERSION. Output: ./output/edl/<version>/
+# Build the 9008/EDL package from IMAGE (OCI ref with channel, or an absolute
+# OCI layout directory), DIGEST, REVISION and VERSION; ORIGIN is required for a
+# layout directory. Output: ./output/edl/<version>/
+# The single package installs every profile registered in the devices config;
+# its descriptor also declares offline upgrade for the selected models with
+# the dual-slot backend (every shipped model: TB322FC, TB323FU and TB710FU).
 [group('Armada')]
-build-edl-package $image $digest $revision $version:
+build-edl-package $image $digest $revision $version $origin="":
     #!/usr/bin/env bash
     set -euo pipefail
 
     source="$(git rev-parse --show-toplevel)"
+    output="${source}/output/edl/${version}"
+
     # The wrapper needs a fresh work path that does not exist yet, so create
     # only the parent; both names are covered by the _build* ignore rule.
     build_parent="$(mktemp -d "${source}/_build-edl.XXXXXX")"
-    output="${source}/output/edl/${version}"
 
     # The wrapper owns Docker, its tools/runtime images, the OCI pull and the
     # volume split; the recipe only supplies the source, work and output paths.
@@ -393,9 +433,38 @@ build-edl-package $image $digest $revision $version:
         --manifest-digest "${digest}" \
         --source-commit "${revision}" \
         --version "${version}" \
+        ${origin:+--origin "${origin}"} \
         --source "${source}" \
         --work "${build_parent}/work" \
         --output "${output}"
+
+# Build the 9008/EDL package from a locally built image (just build), using the
+# image's own version and revision labels. ORIGIN is the signed origin the
+# devices update from (ostree-image-signed:docker://ghcr.io/armadaos-freedom/
+# armadaos-freedom:stable|beta|testing). Output: ./output/edl/<version>/
+[group('Armada')]
+build-edl-package-local $origin $target_image=("localhost/" + image_name) $tag=default_tag:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    source="$(git rev-parse --show-toplevel)"
+    command -v skopeo >/dev/null || { echo "skopeo is required to export the local image" >&2; exit 1; }
+    ref="containers-storage:${target_image}:${tag}"
+    # Check the labels before exporting the image.
+    version="$(skopeo inspect --format '{{{{ index .Labels "org.opencontainers.image.version" }}' "${ref}")"
+    revision="$(skopeo inspect --format '{{{{ index .Labels "org.opencontainers.image.revision" }}' "${ref}")"
+    if [[ -z "${version}" || "${version}" == unknown || "${version}" == "<no value>" || ! "${revision}" =~ ^[0-9a-f]{40}$ ]]; then
+        echo "${target_image}:${tag} has no version/revision labels (version '${version}', revision '${revision}'); rebuild it with 'just build'" >&2
+        exit 1
+    fi
+    # The OCI copy is several GB; it is only needed while the package is built.
+    oci_parent="$(mktemp -d "${source}/_build-edl-oci.XXXXXX")"
+    trap 'rm -rf "${oci_parent}"' EXIT
+    oci="${oci_parent}/oci"
+    # The producer reads the image as oci:<dir>:latest.
+    skopeo copy "${ref}" "oci:${oci}:latest"
+    digest="$(skopeo inspect --format '{{{{ .Digest }}' "oci:${oci}:latest")"
+    just build-edl-package "${oci}" "${digest}" "${revision}" "${version}" "${origin}"
 
 [group('Build Virtual Machine Image')]
 rebuild-qcow2 $target_image=("localhost/" + image_name) $tag=default_tag: && (_rebuild-bib target_image tag "qcow2" "disk_config/disk.toml")

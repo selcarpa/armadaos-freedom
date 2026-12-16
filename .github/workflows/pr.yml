@@ -18,8 +18,8 @@ env:
   BASE_IMAGE: "quay.io/fedora/fedora-bootc:44"
   IMAGE_DESC: "Armada: a gaming-focused, SteamOS-like Fedora bootc image for ARM64 handhelds"
   IMAGE_NAME: "${{ github.event.repository.name }}"
-  FREEDOM_PKG: "ghcr.io/mydanyi/armada/pkg"
-  FREEDOM_CACHE: "ghcr.io/mydanyi/armada/buildcache"
+  FREEDOM_PKG: "ghcr.io/armadaos-freedom/armada/pkg"
+  FREEDOM_CACHE: "ghcr.io/armadaos-freedom/armada/buildcache"
   UPSTREAM_PKG: "ghcr.io/armada-os/armada/pkg"
   UPSTREAM_CACHE: "ghcr.io/armada-os/armada/buildcache"
 
@@ -33,17 +33,96 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       refs: ${{ steps.resolve.outputs.refs }}
-      native: ${{ steps.resolve.outputs.native }}
-      cross: ${{ steps.resolve.outputs.cross }}
+      matrix: ${{ steps.resolve.outputs.matrix }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 2
           submodules: recursive
 
       - name: Check tablet input integration
         run: bash tests/tb323fu-input-test.sh
+
+      - name: Check firmware boot slot witness
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc libfdt-dev device-tree-compiler cpio dracut-core
+          kshim=devices/lenovo-tb323fu/boot/kshim-success-source
+          gcc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -I"$kshim/src/include" "$kshim/src/dt/boot_witness.c" "$kshim/tests/boot_witness_test.c" -lfdt -o "$RUNNER_TEMP/armada-boot-witness-test"
+          "$RUNNER_TEMP/armada-boot-witness-test"
+          bash tests/update-boot-runtime-test.sh
+      - name: Check update service D-Bus integration
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-gi gir1.2-glib-2.0 gir1.2-ostree-1.0 ostree dbus python3-websocket btrfs-progs e2fsprogs util-linux
+          /usr/bin/python3 -B tests/update-dbus-test.py
+          /usr/bin/python3 -B tests/armada-os-test.py
+          sudo env PYTHONDONTWRITEBYTECODE=1 TMPDIR="$RUNNER_TEMP" /usr/bin/python3 -B tests/update-deployment-store-test.py
+          sudo env PYTHONDONTWRITEBYTECODE=1 TMPDIR="$RUNNER_TEMP" /usr/bin/python3 -B tests/update-image-source-test.py
+          sudo env PYTHONDONTWRITEBYTECODE=1 TMPDIR="$RUNNER_TEMP" /usr/bin/python3 -B tests/update-offline-source-test.py
+          sudo env PYTHONDONTWRITEBYTECODE=1 TMPDIR="$RUNNER_TEMP" /usr/bin/python3 -B tests/update-deployment-options-test.py
+          sudo modprobe btrfs
+          sudo env PYTHONDONTWRITEBYTECODE=1 TMPDIR="$RUNNER_TEMP" /usr/bin/python3 -B tests/test_update_recovery_channel.py
+          sudo env PYTHONDONTWRITEBYTECODE=1 TMPDIR="$RUNNER_TEMP" /usr/bin/python3 -B tests/test_update_finalization_receipt.py
+          sudo env PYTHONDONTWRITEBYTECODE=1 TMPDIR="$RUNNER_TEMP" /usr/bin/python3 -B tests/test_update_system_pending_status.py
+          sudo env PYTHONDONTWRITEBYTECODE=1 TMPDIR="$RUNNER_TEMP" /usr/bin/python3 -B tests/test_update_system_transaction.py
+          sudo env PYTHONDONTWRITEBYTECODE=1 TMPDIR="$RUNNER_TEMP" /usr/bin/python3 -B tests/update-boot-materials-test.py
+          /usr/bin/python3 -B tests/test_steam_update_bridge.py
+      - name: Check offline update command permissions
+        run: |
+          docker run --rm --cpus 2 --memory 1g -w /src -v "$GITHUB_WORKSPACE:/src:ro" -e ARMADA_DISPOSABLE_PRIVILEGE_TEST=1 -e PYTHONDONTWRITEBYTECODE=1 ubuntu:24.04 bash -euc '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -y &&
+            apt-get install -y --no-install-recommends python3 sudo passwd util-linux openssh-client openssh-server &&
+            python3 -B tests/update-offline-privileges-test.py build_files/50-create-user.sh allow &&
+            python3 -B tests/update-installer-authorization-test.py &&
+            ARMADA_DISPOSABLE_PRIVILEGE_TEST=1 python3 -B tests/update-installer-authorization-ssh-test.py
+          '
+      - name: Check offline image import
+        run: >
+          docker run --rm --cpus 2 --memory 2g
+          -v "${GITHUB_WORKSPACE}:/src:ro" -w /src
+          -e PYTHONDONTWRITEBYTECODE=1 fedora:44
+          bash -lc "dnf install -y --setopt=install_weak_deps=false python3-gobject ostree btrfs-progs openssl && python3 -B tests/update-offline-image-test.py && python3 -B tests/update-offline-payload-test.py"
+      - name: Check native Steam client update adapter
+        run: |
+          docker run --rm --network none --cpus 2 --memory 1g -v "$GITHUB_WORKSPACE":/src:ro -w /src node:22-bookworm-slim node --test tests/steam-update-native-test.cjs
+      - name: Check Steam updates browser page
+        run: |
+          docker run --rm --cpus 2 --memory 2g --shm-size 512m \
+            -v "$GITHUB_WORKSPACE":/src:ro -w /src \
+            -e PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
+            mcr.microsoft.com/playwright:v1.58.2-noble bash -euc '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends python3-websocket
+              npm install --prefix /tmp/armada-steam-ui --cache /tmp/armada-steam-ui-cache --no-save --no-audit --no-fund playwright@1.58.2
+              runuser -u pwuser -- env NODE_PATH=/tmp/armada-steam-ui/node_modules node --test tests/steam-update-page-test.cjs tests/steam-update-cdp-test.cjs
+            '
+      - name: Check Plasma runtime tests
+        run: python3 -m unittest discover -s tests -p test_plasma_runtime.py
+
+      - name: Check Decky bundle and updates tests
+        run: |
+          bash tests/decky-bundle-test.sh
+          bash tests/decky-sync-test.sh
+          python3 -m unittest discover -s tests -p 'test_decky_*.py'
+          python3 -m unittest discover -s tests -p 'test_update_*.py'
+          TMPDIR="$RUNNER_TEMP" python3 tests/armada-reboot-edl-test.py
+
+      - name: Check image identity and signing contracts
+        run: |
+          python3 tests/organization-migration-test.py
+          python3 tests/ci-signing-test.py
+          bash tests/update-migration-test.sh
+
+      - name: Check boot dependency requirements
+        run: |
+          python3 -m unittest discover -s tests -p test_edl_boot_requirements.py
+          python3 -m unittest discover -s tests -p test_tb322fc_bluetooth.py
+          python3 -m unittest discover -s tests -p test_initramfs_requirement_failure.py
 
       - name: Install skopeo
         run: command -v skopeo >/dev/null || { sudo apt-get update && sudo apt-get install -y skopeo; }
@@ -57,17 +136,25 @@ jobs:
           set -euo pipefail
           # Anonymous: reading a public package needs no token, and holding none
           # is what keeps this workflow unable to write.
-          native='[]'
-          cross='[]'
+          matrix='[]'
           refs=""
+          base="$(git rev-parse --verify HEAD^1)"
           for dir in packages/*/; do
             pkg="$(basename "${dir}")"
             [ -f "${dir}/build.sh" ] || continue
+            [ ! -f "${dir}/RELEASE.env" ] || continue
             hash="$(packages/package-hash.sh "${pkg}")"
             var="$(printf '%s' "${pkg}" | tr '[:lower:]-' '[:upper:]_')_REF"
 
-            status=0
-            actual="$(bash packages/resolve-package-ref.sh "${pkg}" "${hash}" "${FREEDOM_PKG}" "${UPSTREAM_PKG}")" || status=$?
+            # A new package has no published Freedom repository yet. Build it
+            # from the PR instead of treating an anonymous GHCR denial as a miss.
+            existing="$(git ls-tree --name-only "$base" -- "${dir}build.sh")"
+            if [[ -z "$existing" ]]; then
+              status=3
+            else
+              status=0
+              actual="$(bash packages/resolve-package-ref.sh "${pkg}" "${hash}" "${FREEDOM_PKG}" "${UPSTREAM_PKG}")" || status=$?
+            fi
             if [ "${status}" -eq 0 ]; then
               echo "::notice::${pkg} already published for this content hash (${hash}): ${actual}"
               refs="${refs}${var}=${actual}"$'\n'
@@ -78,20 +165,14 @@ jobs:
               exit "${status}"
             fi
 
-            echo "::notice::${pkg} absent from published registries for this content hash, building it (${hash})"
+            echo "::notice::${pkg} building from source (${hash})"
             refs="${refs}${var}=localhost/armada/pkg/${pkg}:${hash}"$'\n'
-            # These need an x86_64 host, so they cannot build on the arm64
-            # runner that builds the image.
             case "${pkg}" in
-              mesa-android|lepton|mesa-x86) target=cross ;;
-              *)                            target=native ;;
+              mesa-android|lepton|mesa-x86) runner=ubuntu-24.04 ;;
+              *)                            runner=ubuntu-24.04-arm ;;
             esac
-            entry="$(jq -c -n --arg p "${pkg}" --arg h "${hash}" '{package:$p, hash:$h}')"
-            if [ "${target}" = cross ]; then
-              cross="$(jq -c --argjson e "${entry}" '. + [$e]' <<<"${cross}")"
-            else
-              native="$(jq -c --argjson e "${entry}" '. + [$e]' <<<"${native}")"
-            fi
+            matrix="$(jq -c --arg p "${pkg}" --arg r "${runner}" --arg h "${hash}" \
+              '. + [{package:$p, runner:$r, hash:$h}]' <<<"${matrix}")"
           done
 
           expected=$(grep -c '^ARG [A-Z0-9_]*_REF$' Containerfile)
@@ -101,8 +182,7 @@ jobs:
             exit 1
           fi
 
-          echo "native=${native}" >> "${GITHUB_OUTPUT}"
-          echo "cross=${cross}" >> "${GITHUB_OUTPUT}"
+          echo "matrix=${matrix}" >> "${GITHUB_OUTPUT}"
           {
             echo "refs<<PKG_REFS_EOF"
             printf '%s' "${refs}"
@@ -111,19 +191,19 @@ jobs:
 
           {
             echo "### Packages"
-            echo "- built here: $(jq length <<<"${native}") native, $(jq length <<<"${cross}") cross"
-            echo "- reused from published registries: $(( got - $(jq length <<<"${native}") - $(jq length <<<"${cross}") ))"
+            echo "- built here: $(jq length <<<"${matrix}")"
+            echo "- reused from published registries: $(( got - $(jq length <<<"${matrix}") ))"
           } >> "${GITHUB_STEP_SUMMARY}"
 
-  cross:
-    name: ${{ matrix.package }} (x86_64)
+  packages:
+    name: ${{ matrix.package }}
     needs: resolve
-    if: needs.resolve.outputs.cross != '[]'
-    runs-on: ubuntu-24.04
+    if: needs.resolve.outputs.matrix != '[]'
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.resolve.outputs.cross) }}
+        include: ${{ fromJSON(needs.resolve.outputs.matrix) }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -152,6 +232,20 @@ jobs:
           echo "BUILDER_IMAGE=${BUILDER_IMAGE}" >> "${GITHUB_ENV}"
           echo "GUEST_BUILDER_IMAGE=${GUEST_BUILDER_IMAGE}" >> "${GITHUB_ENV}"
 
+      - name: Locate buildah cache mounts
+        id: cachedir
+        run: echo "dir=/var/tmp/buildah-cache-$(id -u)" >> "${GITHUB_OUTPUT}"
+
+      # Restore only: PR-scoped saves (~1.7 GB each) would evict main's from the 10 GB quota.
+      - name: ccache
+        if: matrix.package == 'kernel' || matrix.package == 'mesa'
+        uses: actions/cache/restore@3edfce9056124e459a23f683a21433670d47daca # v4.2.3
+        with:
+          path: ${{ steps.cachedir.outputs.dir }}
+          key: ccache-${{ matrix.package }}-${{ runner.arch }}-${{ hashFiles('packages/toolchain.env') }}-${{ hashFiles(format('packages/{0}/**', matrix.package)) }}
+          restore-keys: |
+            ccache-${{ matrix.package }}-${{ runner.arch }}-${{ hashFiles('packages/toolchain.env') }}-
+
       - name: Build package
         env:
           PACKAGE: ${{ matrix.package }}
@@ -160,7 +254,7 @@ jobs:
           set -euxo pipefail
           # --cache-from only. Nothing here may write to the registry.
           buildah build \
-            -f packages/Containerfile \
+            -f "$(bash packages/package-containerfile.sh "$PACKAGE")" \
             --target "out-${PACKAGE}" \
             --layers \
             --cache-from "${FREEDOM_CACHE}/${PACKAGE}" \
@@ -193,11 +287,11 @@ jobs:
 
   image:
     name: Container image
-    needs: [resolve, cross]
+    needs: [resolve, packages]
     if: >-
       !cancelled() &&
       needs.resolve.result == 'success' &&
-      (needs.cross.result == 'success' || needs.cross.result == 'skipped')
+      (needs.packages.result == 'success' || needs.packages.result == 'skipped')
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
@@ -220,15 +314,34 @@ jobs:
           ref: ${{ github.sha }}
           submodules: recursive
 
-      # Resolve before the image build so the OCI layers bundle the latest
-      # plugin sources instead of a cached earlier resolution.
-      - name: Resolve latest bundled plugins
+      - name: Resolve bundled plugins for the PR
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           python3 -m unittest discover -s tests -p test_plugin_sources.py
+          control_path=decky/freedom-control
+          git fetch --no-tags --depth=1 origin "${PR_BASE}"
+          base_control=$(git rev-parse "${PR_BASE}:${control_path}")
+          pr_control=$(git rev-parse "HEAD:${control_path}")
+          if [[ "${base_control}" != "${pr_control}" ]]; then
+            # Test the PR's Control revision when its gitlink changes.
+            catalogue=$(mktemp)
+            jq --arg path "${control_path}" --arg ref "${pr_control}" \
+              '(.git[] | select(.path == $path) | .branch) = $ref' \
+              decky/plugin-sources.json > "${catalogue}"
+            mv "${catalogue}" decky/plugin-sources.json
+          fi
           python3 build_files/resolve-plugin-sources.py
+
+      # The resolver checked out the shipped commit; test that, not the gitlink.
+      - name: Check resolved power daemon and device control
+        run: |
+          python3 -B tests/infinity-scheduler-test.py
+          bash tests/desktop-touchscreen-test.sh
+          bash tests/armada-control-settings-test.sh
+          python3 -B -m unittest discover -s tests -p test_power_source_ownership.py
 
       - name: Install container tools
         run: |
@@ -257,10 +370,11 @@ jobs:
           buildah info --storage-opt=overlay.mount_program= |
             jq -e '.store.GraphStatus["Native Overlay Diff"] == "true"'
 
-      - name: Load cross-built packages
-        if: needs.cross.result == 'success'
+      - name: Load PR-built packages
+        if: needs.packages.result == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PACKAGE_MATRIX: ${{ needs.resolve.outputs.matrix }}
         run: |
           set -euxo pipefail
           # gh instead of download-artifact: this repo pins every action, and
@@ -274,28 +388,8 @@ jobs:
             [ -n "${tar}" ] || { echo "::error::${pkg}.tar missing from artifacts"; exit 1; }
             id="$(buildah pull "oci-archive:${tar}")"
             buildah tag "${id}" "localhost/armada/pkg/${pkg}:${hash}"
-          done < <(jq -r '.[] | "\(.package) \(.hash)"' <<<'${{ needs.resolve.outputs.cross }}')
-
-      - name: Build the remaining packages
-        if: needs.resolve.outputs.native != '[]'
-        run: |
-          set -euxo pipefail
-          source packages/toolchain.env
-          source packages/mesa-x86/BASE.env
-          while read -r pkg hash; do
-            echo "::group::${pkg}"
-            buildah build \
-              -f packages/Containerfile \
-              --target "out-${pkg}" \
-              --layers \
-              --cache-from "${FREEDOM_CACHE}/${pkg}" \
-              --cache-from "${UPSTREAM_CACHE}/${pkg}" \
-              --build-arg "BUILDER_IMAGE=${BUILDER_IMAGE}" \
-              --build-arg "GUEST_BUILDER_IMAGE=${GUEST_BUILDER_IMAGE}" \
-              -t "localhost/armada/pkg/${pkg}:${hash}" \
-              packages/
-            echo "::endgroup::"
-          done < <(jq -r '.[] | "\(.package) \(.hash)"' <<<'${{ needs.resolve.outputs.native }}')
+          done < <(jq -r '.[] | "\(.package) \(.hash)"' <<<"${PACKAGE_MATRIX}")
+          rm -rf "${dir}"
 
       - name: Write package refs
         run: |
@@ -359,6 +453,22 @@ jobs:
           echo "base_image=${base_image}" >> "${GITHUB_OUTPUT}"
           echo "config=${config}" >> "${GITHUB_OUTPUT}"
 
+      - name: Fetch Decky release pins
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/fetch-decky-release-pins.sh > "$RUNNER_TEMP/decky-releases.json"
+
+      - name: Prepare BootTool sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_dir="$(mktemp -d _build-boot-tool.XXXXXX)"
+          python3 build_files/prepare-boot-tool-source.py --output "${source_dir}"
+          echo "ARMADA_BOOT_TOOL_SOURCE=${source_dir}" >> "${GITHUB_ENV}"
+
+      - name: Prepare PR kernel test artifacts
+        run: mkdir -m 0755 "${RUNNER_TEMP}/pr-kernel-test"
+
       - name: Build container image
         uses: redhat-actions/buildah-build@719e3c40d8af9790c23eca13f7daa339f2867034 # v3.1.0
         with:
@@ -371,15 +481,26 @@ jobs:
             ARMADA_VERSION=${{ steps.version.outputs.version }}
             BASE_IMAGE=${{ steps.chunkah_config.outputs.base_image }}
             CHUNKAH_CONFIG_STR=${{ steps.chunkah_config.outputs.config }}
+            BOOT_TOOL_SOURCE=${{ env.ARMADA_BOOT_TOOL_SOURCE }}
           # armada-rootfs is consumed through RUN --mount, so retain otherwise-unused stages.
           extra-args: |
             --build-arg-file=${{ runner.temp }}/package-refs.env
+            --secret=id=decky_releases,src=${{ runner.temp }}/decky-releases.json
             --skip-unused-stages=false
             --target=chunkah
             --volume=${{ runner.temp }}:/run/src
             --security-opt=label=disable
             --storage-opt=overlay.mount_program=
           oci: false
+
+      - name: Upload validated PR initramfs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: initramfs-pr${{ github.event.pull_request.number }}
+          path: ${{ runner.temp }}/pr-kernel-test/verified/
+          if-no-files-found: ignore
+          retention-days: 1
 
       - name: Validate Chunkah output
         run: |
@@ -424,19 +545,12 @@ jobs:
           jq '{layers: (.layers | length), compressed_bytes: ([.layers[].size] | add)}' \
             "${CHUNKAH_MANIFEST_FILE}" >> "${GITHUB_STEP_SUMMARY}"
 
-      - name: Export container image
-        run: |
-          skopeo copy "oci:${RUNNER_TEMP}/chunked" \
-            "oci-archive:${RUNNER_TEMP}/armada-${DISK_TAG}.tar"
-
-      - name: Upload container image
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Export and upload container image
+        id: container_artifacts
+        continue-on-error: true
+        uses: ./.github/actions/upload-pr-container
         with:
-          name: armada-container-pr${{ github.event.pull_request.number }}
-          path: ${{ runner.temp }}/armada-${{ env.DISK_TAG }}.tar
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
+          tag: ${{ env.DISK_TAG }}
 
       - name: Load the image for the disk build
         run: |
@@ -482,3 +596,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+
+      - name: Report container artifact failure
+        if: ${{ !cancelled() && steps.container_artifacts.outcome == 'failure' }}
+        run: |
+          echo "::error::Container image artifact upload failed. See the container artifact step."
+          exit 1

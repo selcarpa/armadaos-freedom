@@ -3,9 +3,8 @@
 # curl and systemctl are stubbed; a rewritten copy of the production script
 # points its hard-coded image paths at a per-case sandbox.
 #
-# Decky platform policy is preview: the newest non-draft prerelease. Production
-# must query the exact release-list endpoint below and must never call
-# /releases/latest.
+# Both channel pins and a compatible Loader for each UI are bundled. Prefetched metadata is preferred over fetching
+# the same tags directly. Wrong-channel metadata and unsafe payloads are rejected.
 set -euo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -14,8 +13,11 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 LIST_URL='https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases?per_page=100'
+TAG_URL='https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases/tags/v3.3.1-pre1'
 LATEST_URL='https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases/latest'
-TARGET_TAG='v3.3.0-pre1'
+TARGET_TAG='v3.3.1-pre1'
+STABLE_TAG='v3.3.1'
+STABLE_URL='https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases/tags/v3.3.1'
 
 FAKE="$WORK/fake"
 FIXTURES="$WORK/fixtures"
@@ -30,10 +32,14 @@ sed \
     -e "s|/ctx/decky/|$FAKE/ctx/decky/|g" \
     -e "s|/packages/decky-dist|$FAKE/packages/decky-dist|g" \
     -e "s|/packages/decky-store-dist|$FAKE/packages/decky-store-dist|g" \
+    -e "s|/packages/decky-emulation-dist|$FAKE/packages/decky-emulation-dist|g" \
     -e "s|/usr/share/decky-plugins|$FAKE/usr/share/decky-plugins|g" \
     -e "s|/usr/share/decky-loader|$FAKE/usr/share/decky-loader|g" \
+    -e "s|/usr/lib/armada|$FAKE/usr/lib/armada|g" \
     -e "s|/usr/lib/decky-loader/armada-decky-sync|$FAKE/usr/lib/decky-loader/armada-decky-sync|g" \
     -e "s|/etc/systemd/system/plugin_loader.service|$FAKE/etc/systemd/system/plugin_loader.service|g" \
+    -e "s|/run/secrets/decky_releases|$FAKE/run/secrets/decky_releases|g" \
+    -e "s|/ctx/build_files/|$FAKE/ctx/build_files/|g" \
     "$SRC" >"$WORK/build-under-test.sh"
 chmod +x "$WORK/build-under-test.sh"
 
@@ -45,7 +51,7 @@ url=""
 while (($#)); do
     case "$1" in
         -o|--output) out=$2; shift 2 ;;
-        --retry|--retry-delay|--connect-timeout|--max-time|-m|-w|--write-out|-H|--header|-A|--user-agent) shift 2 ;;
+        --retry|--retry-delay|--connect-timeout|--max-time|-m|-w|--write-out|-H|--header|-A|--user-agent|--proto|--proto-redir) shift 2 ;;
         -*) shift ;;
         *) url=$1; shift ;;
     esac
@@ -58,16 +64,28 @@ emit() {
 }
 
 case "$url" in
-    "https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases?per_page=100")
-        emit "$FIXTURE_DIR/releases.json"
+    https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases/tags/v4.0.0-pre2)
+        emit "$FIXTURE_DIR/vite.json"
         exit 0
         ;;
+    https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases/tags/v3.3.1)
+        emit "$FIXTURE_DIR/stable.json"
+        exit 0
+        ;;
+    "https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases/tags/$(<"$FIXTURE_DIR/tag.txt")")
+        if [[ -f "$FIXTURE_DIR/release.json" ]]; then
+            emit "$FIXTURE_DIR/release.json"
+            exit 0
+        fi
+        echo "curl stub: release tag not found" >&2
+        exit 22
+        ;;
     "https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases/latest")
-        echo "curl stub: refusing releases/latest; preview policy requires the release list" >&2
+        echo "curl stub: refusing releases/latest; preview policy requires the exact pinned tag" >&2
         exit 22
         ;;
     https://api.github.com/repos/SteamDeckHomebrew/decky-loader/*)
-        echo "curl stub: refusing non-contract release-list URL $url" >&2
+        echo "curl stub: refusing non-contract release URL $url" >&2
         exit 22
         ;;
 esac
@@ -85,14 +103,18 @@ if [[ -n "$rest" ]]; then
     [[ "$rest" == refs/tags/* ]] && rest=${rest#refs/tags/}
     tag=${rest%%/*}
     path=${rest#*/}
-    if [[ "$tag" == "$(<"$FIXTURE_DIR/tag.txt")" && "$path" == "dist/plugin_loader-prerelease.service" ]]; then
-        emit "$FIXTURE_DIR/service-prerelease.txt"
+    if [[ "$tag" == "v3.3.1" && "$path" == "dist/plugin_loader-release.service" ]]; then
+        emit "$FIXTURE_DIR/service-release.txt"
         exit 0
     fi
     echo "curl stub: refusing service URL $url" >&2
     exit 22
 fi
 
+case "$url" in
+    */v4.0.0-pre2/PluginLoader-arm64) emit "$FIXTURE_DIR/vite.bin"; exit 0 ;;
+    */v3.3.1/PluginLoader-arm64) emit "$FIXTURE_DIR/stable.bin"; exit 0 ;;
+esac
 case "${url##*/}" in
     PluginLoader-arm64) emit "$FIXTURE_DIR/arm64.bin"; exit 0 ;;
     PluginLoader) emit "$FIXTURE_DIR/x86.bin"; exit 0 ;;
@@ -121,7 +143,7 @@ import struct
 import sys
 
 out, mode = sys.argv[1], sys.argv[2]
-tag = "v3.3.0-pre1"
+tag = "v3.3.1-pre1"
 base = "https://github.com/SteamDeckHomebrew/decky-loader/releases/download/" + tag
 
 
@@ -142,80 +164,149 @@ def sha256(body):
     return hashlib.sha256(body).hexdigest()
 
 
-def asset(name, body, body_digest=None):
+def asset(name, body, asset_id, body_digest=None, url=None):
     return {
+        "id": asset_id,
         "name": name,
         "size": len(body),
         "digest": "sha256:" + (body_digest or sha256(body)),
-        "browser_download_url": base + "/" + name,
+        "browser_download_url": url or (base + "/" + name),
     }
 
 
 arm = elf(183, b"arm64-fixture")
 x86 = elf(62, b"x86-fixture")
 served_arm = x86 if mode == "wrong-arch" else arm
+ARM_ID = 9002
 
-if mode == "success":
-    assets = [asset("PluginLoader", x86), asset("PluginLoader-arm64", served_arm)]
+if mode in ("success", "stable-only", "wrong-stable-track"):
+    assets = [asset("PluginLoader", x86, 9001), asset("PluginLoader-arm64", served_arm, ARM_ID)]
 elif mode == "missing-arm64":
-    assets = [asset("PluginLoader", x86)]
+    assets = [asset("PluginLoader", x86, 9001)]
 elif mode == "digest-mismatch":
     assets = [
-        asset("PluginLoader", x86),
-        asset("PluginLoader-arm64", served_arm, sha256(b"not the served bytes")),
+        asset("PluginLoader", x86, 9001),
+        asset("PluginLoader-arm64", served_arm, ARM_ID, sha256(b"not the served bytes")),
+    ]
+elif mode == "size-mismatch":
+    arm_asset = asset("PluginLoader-arm64", served_arm, ARM_ID)
+    arm_asset["size"] = len(served_arm) + 1
+    assets = [asset("PluginLoader", x86, 9001), arm_asset]
+elif mode == "missing-digest":
+    arm_asset = asset("PluginLoader-arm64", served_arm, ARM_ID)
+    del arm_asset["digest"]
+    assets = [asset("PluginLoader", x86, 9001), arm_asset]
+elif mode == "bad-origin":
+    assets = [
+        asset("PluginLoader", x86, 9001),
+        asset("PluginLoader-arm64", served_arm, ARM_ID, url="https://evil.example/PluginLoader-arm64"),
     ]
 elif mode == "wrong-arch":
-    assets = [asset("PluginLoader", x86), asset("PluginLoader-arm64", served_arm)]
-elif mode == "no-preview":
-    assets = [asset("PluginLoader", x86), asset("PluginLoader-arm64", served_arm)]
+    assets = [asset("PluginLoader", x86, 9001), asset("PluginLoader-arm64", served_arm, ARM_ID)]
+elif mode == "no-eligible":
+    assets = [asset("PluginLoader", x86, 9001), asset("PluginLoader-arm64", served_arm, ARM_ID)]
 else:
     raise SystemExit("unknown fixture mode: " + mode)
 
+# The older prerelease carries its own valid ARM64 asset with distinct IDs, so
+# a missing-arm64 refusal on the target proves there is no old-release fallback.
+older_base = "https://github.com/SteamDeckHomebrew/decky-loader/releases/download/v3.2.10-pre1"
+older_assets = [
+    asset("PluginLoader", x86, 8001, url=older_base + "/PluginLoader"),
+    asset("PluginLoader-arm64", arm, 8002, url=older_base + "/PluginLoader-arm64"),
+]
 
-def release(tag_name, published_at, prerelease, draft):
-    # Non-target entries reuse the target assets: selecting the wrong release
-    # is detected by the version and service expectations, not by asset URLs.
+# The older prerelease v3.3.0-pre1 carries its own coherent valid ARM64 asset
+# with distinct IDs, so a corrupted target stable release cannot fall back to it.
+pre_base = "https://github.com/SteamDeckHomebrew/decky-loader/releases/download/v3.3.0-pre1"
+pre_assets = [
+    asset("PluginLoader", x86, 8101, url=pre_base + "/PluginLoader"),
+    asset("PluginLoader-arm64", arm, 8102, url=pre_base + "/PluginLoader-arm64"),
+]
+
+
+def release(rel_id, tag_name, published_at, prerelease, draft, rel_assets=None):
+    # Non-target entries reuse the target assets unless overridden: selecting
+    # the wrong release is detected by the version and service expectations,
+    # not by asset URLs.
     return {
+        "id": rel_id,
         "tag_name": tag_name,
         "published_at": published_at,
         "draft": draft,
         "prerelease": prerelease,
-        "assets": assets,
+        "assets": rel_assets if rel_assets is not None else assets,
     }
 
 
-if mode == "no-preview":
-    # Stable plus a draft prerelease only: no eligible preview release.
+if mode == "no-eligible":
+    # Only a draft v* release and a published non-v tag: no eligible release.
     releases = [
-        release("v3.3.0", "2026-10-20T12:00:00Z", False, False),
-        release("v3.4.0-pre1", "2026-10-21T09:30:00Z", True, True),
+        release(104, "v3.4.0-pre1", "2026-10-21T09:30:00Z", True, True),
+        release(105, "nightly-build", "2026-10-22T00:00:00Z", False, False),
+    ]
+elif mode == "stable-only":
+    # Only the same-base stable release is present; it must be refused because
+    # the pinned preview tag is a prerelease.
+    releases = [
+
     ]
 else:
     releases = [
-        # Newest stable, listed first: preview filtering must skip it.
-        release("v3.3.0", "2026-10-20T12:00:00Z", False, False),
-        # Older prerelease before the target: latest-by-published_at must win,
-        # not the first preview in array order.
-        release("v3.2.10-pre1", "2026-09-02T03:04:05Z", True, False),
-        # Target: newest published non-draft prerelease.
-        release("v3.3.0-pre1", "2026-10-18T01:21:08Z", True, False),
+        # Older prerelease with its own valid ARM64 asset: latest-by-published_at
+        # must win over array order, and refusal cases must not fall back here.
+        release(102, "v3.2.10-pre1", "2026-09-02T03:04:05Z", True, False, older_assets),
+        # Older prerelease v3.3.0-pre1 with its own coherent assets: must not be
+        # selected over the newer pinned prerelease and must not be reused as
+        # fallback assets for the target release.
+        release(103, "v3.3.0-pre1", "2026-10-18T01:21:08Z", True, False, pre_assets),
+        # Target: pinned non-draft prerelease v3.3.1-pre1.
+        release(101, "v3.3.1-pre1", "2026-10-20T12:00:00Z", True, False),
+
         # Still newer draft prerelease: drafts must be filtered out.
-        release("v3.4.0-pre1", "2026-10-21T09:30:00Z", True, True),
+        release(104, "v3.4.0-pre1", "2026-10-21T09:30:00Z", True, True),
     ]
 
+stable = elf(183, b"stable-arm64-fixture")
+stable_release = release(
+    106, "v3.3.1", "2026-10-22T12:00:00Z", mode == "wrong-stable-track", False,
+    [asset("PluginLoader-arm64", stable, 9003, url=
+           "https://github.com/SteamDeckHomebrew/decky-loader/releases/download/v3.3.1/PluginLoader-arm64")],
+)
+releases.append(stable_release)
+vite = elf(183, b"vite-arm64-fixture")
+vite_release = release(
+    107, "v4.0.0-pre2", "2026-12-01T12:00:00Z", True, False,
+    [asset("PluginLoader-arm64", vite, 9004, url=
+           "https://github.com/SteamDeckHomebrew/decky-loader/releases/download/v4.0.0-pre2/PluginLoader-arm64")],
+)
+releases.append(vite_release)
+with open(os.path.join(out, "vite.json"), "w") as handle:
+    json.dump(vite_release, handle)
+with open(os.path.join(out, "vite.bin"), "wb") as handle:
+    handle.write(vite)
+with open(os.path.join(out, "stable.json"), "w") as handle:
+    json.dump(stable_release, handle, indent=2)
+with open(os.path.join(out, "stable.bin"), "wb") as handle:
+    handle.write(stable)
 with open(os.path.join(out, "releases.json"), "w") as handle:
     json.dump(releases, handle, indent=2)
+
+target = next((item for item in releases if item.get("tag_name") == tag), None)
+if target is not None:
+    with open(os.path.join(out, "release.json"), "w") as handle:
+        json.dump(target, handle, indent=2)
 with open(os.path.join(out, "arm64.bin"), "wb") as handle:
     handle.write(served_arm)
 with open(os.path.join(out, "x86.bin"), "wb") as handle:
     handle.write(x86)
 with open(os.path.join(out, "tag.txt"), "w") as handle:
     handle.write(tag + "\n")
-with open(os.path.join(out, "service-prerelease.txt"), "w") as handle:
+with open(os.path.join(out, "service-release.txt"), "w") as handle:
     handle.write(
         "[Unit]\n"
-        "Description=Decky Loader service fixture " + tag + "\n"
-        "X-Armada-Fixture=service-prerelease.txt@" + tag + "\n"
+        "Description=Decky Loader service fixture v3.3.1\n"
+        "X-Armada-Fixture=service-release.txt@v3.3.1\n"
         "After=network-online.target\n"
         "\n"
         "[Service]\n"
@@ -238,14 +329,34 @@ case_fail() { printf '  FAIL: %s\n' "$*" >&2; CASE_FAILED=1; }
 assert_exists() { [[ -e "$1" ]] || case_fail "missing $1"; }
 assert_absent() { [[ ! -e "$1" ]] || case_fail "unexpected $1"; }
 
-# Every case must prove the preview policy was exercised: the exact release
-# list with per_page=100 was requested and releases/latest never was.
+# Every case must prove the preview-channel policy was exercised: the exact
+# pinned tag was requested from the by-tag endpoint and releases/latest never was.
 assert_preview_release_list() {
-    grep -qxF "$LIST_URL" "$CURL_LOG" ||
-        case_fail "did not request the preview release list"
+    grep -qxF "$TAG_URL" "$CURL_LOG" ||
+        case_fail "did not request the pinned release by tag"
     if grep -qF "$LATEST_URL" "$CURL_LOG"; then
-        case_fail "requested releases/latest instead of the release list"
+        case_fail "requested releases/latest instead of the pinned release tag"
     fi
+    if grep -qxF "$LIST_URL" "$CURL_LOG"; then
+        case_fail "requested the release list instead of the pinned release tag"
+    fi
+}
+
+assert_no_release_api() {
+    if grep -qF 'https://api.github.com/repos/SteamDeckHomebrew/decky-loader/' "$CURL_LOG"; then
+        case_fail "used the release API despite a prefetched release list"
+    fi
+}
+
+install_prefetched_releases() {
+    local source=$1
+    mkdir -p "$FAKE/run/secrets"
+    case "$source" in
+        prefetch) cp -- "$FIXTURES/$CASE/releases.json" "$FAKE/run/secrets/decky_releases" ;;
+        prefetch-empty) : >"$FAKE/run/secrets/decky_releases" ;;
+        prefetch-malformed) printf 'not a release list' >"$FAKE/run/secrets/decky_releases" ;;
+        *) case_fail "unknown prefetch source $source" ;;
+    esac
 }
 
 setup_case() {
@@ -254,10 +365,17 @@ setup_case() {
     rm -rf "$FAKE"
     mkdir -p "$FAKE/ctx/decky" "$FAKE/packages" \
         "$FAKE/usr/share/decky-loader" "$FAKE/usr/lib/decky-loader" \
-        "$FAKE/etc/systemd/system"
+        "$FAKE/etc/systemd/system" "$FAKE/usr/lib/armada"
+    mkdir -p "$FAKE/ctx/build_files"
+    cp "$ROOT/build_files/decky-bundle-pins.sh" "$FAKE/ctx/build_files/"
+    printf '%s\n' "$TARGET_TAG" >"$FAKE/ctx/build_files/decky-preview-version"
+    printf '%s\r\n' "$STABLE_TAG" >"$FAKE/ctx/build_files/decky-stable-version"
+    # Real updates module from the system tree, not a stub: the installer must
+    # exercise the actual updates.decky_release selector under PYTHONPATH.
+    cp -a "$ROOT/system_files/usr/lib/armada/updates" "$FAKE/usr/lib/armada/updates"
 
     local plugin dist
-    for plugin in armada-control armada-store; do
+    for plugin in armada-control armada-store armada-emulation; do
         mkdir -p "$FAKE/ctx/decky/$plugin/py_modules"
         printf '{"name":"%s"}\n' "$plugin" >"$FAKE/ctx/decky/$plugin/plugin.json"
         printf '{"name":"%s","version":"1.0.0"}\n' "$plugin" >"$FAKE/ctx/decky/$plugin/package.json"
@@ -277,7 +395,15 @@ setup_case() {
     printf 'main:freedom-control\n' >"$fc/main.py"
     printf 'module:freedom-control\n' >"$fc/py_modules/__init__.py"
 
-    for dist in decky-dist decky-store-dist; do
+    local shared="$FAKE/ctx/decky/shared/armada-apps/py_modules/armada_apps"
+    mkdir -p "$shared" "$FAKE/ctx/decky/armada-store/icons" "$FAKE/ctx/decky/armada-emulation/templates"
+    printf 'shared\n' >"$shared/__init__.py"
+    printf '{}\n' >"$FAKE/ctx/decky/armada-store/catalog-v1.json"
+    printf '<svg/>\n' >"$FAKE/ctx/decky/armada-store/icons/cpu.svg"
+    printf '{}\n' >"$FAKE/ctx/decky/armada-emulation/catalog.json"
+    printf 'template\n' >"$FAKE/ctx/decky/armada-emulation/templates/example"
+
+    for dist in decky-dist decky-store-dist decky-emulation-dist; do
         mkdir -p "$FAKE/packages/$dist"
         printf 'js:%s\n' "$dist" >"$FAKE/packages/$dist/index.js"
         printf 'map:%s\n' "$dist" >"$FAKE/packages/$dist/index.js.map"
@@ -298,8 +424,12 @@ run_bundle() {
 }
 
 success_case() {
-    setup_case success
-    make_fixtures "$FIXTURES/success" success
+    local name=${1:-success} source=${2:-api} mode=${3:-success}
+    setup_case "$name"
+    make_fixtures "$FIXTURES/$name" "$mode"
+    if [[ "$source" != api ]]; then
+        install_prefetched_releases "$source"
+    fi
 
     local rc=0
     run_bundle || rc=$?
@@ -309,12 +439,39 @@ success_case() {
         return
     fi
 
-    assert_preview_release_list
+    if [[ "$source" == api ]]; then
+        assert_preview_release_list
+    else
+        assert_no_release_api
+    fi
 
-    local loader="$FAKE/usr/share/decky-loader/PluginLoader"
-    local version_file="$FAKE/usr/share/decky-loader/.loader.version"
+    if [[ "$source" == api ]]; then
+        grep -qxF "$STABLE_URL" "$CURL_LOG" ||
+            case_fail "did not request the exact stable release"
+    fi
+    local stable_root="$FAKE/usr/share/decky-loader"
+    cmp -s "$FIXTURES/$name/stable.bin" "$stable_root/PluginLoader" ||
+        case_fail "root bundled loader is not the pinned ARM64 stable asset"
+    [[ -f "$stable_root/.loader.version" && "$(<"$stable_root/.loader.version")" == "$STABLE_TAG" ]] ||
+        case_fail "missing or incorrect stable version"
+    [[ -f "$stable_root/release.json" ]] &&
+        jq -e --arg tag "$STABLE_TAG" '.tag == $tag and .asset_id == 9003' \
+            "$stable_root/release.json" >/dev/null ||
+        case_fail "missing or incorrect stable release metadata"
+
+    cmp -s "$FIXTURES/$name/vite.bin" "$stable_root/compat-vite/PluginLoader" ||
+        case_fail "missing compatible Vite loader"
+    assert_exists "$stable_root/compat-vite/release.json"
+    grep -qxF 'enable armada-decky-ui.path' "$SYSTEMCTL_LOG" ||
+        case_fail "Steam UI watcher not enabled"
+    grep -qxF 'enable armada-decky-ui-pending.path' "$SYSTEMCTL_LOG" ||
+        case_fail "Steam UI recheck queue not enabled"
+    grep -qxF 'enable armada-decky-ui.service' "$SYSTEMCTL_LOG" ||
+        case_fail "managed loader not checked at boot"
+    local loader="$stable_root/preview/PluginLoader"
+    local version_file="$stable_root/preview/.loader.version"
     assert_exists "$loader"
-    if [[ -f "$loader" ]] && ! cmp -s "$FIXTURES/success/arm64.bin" "$loader"; then
+    if [[ -f "$loader" ]] && ! cmp -s "$FIXTURES/$name/arm64.bin" "$loader"; then
         case_fail "installed loader is not the PluginLoader-arm64 asset"
     fi
 
@@ -324,6 +481,35 @@ success_case() {
         case_fail "missing .loader.version"
     fi
 
+    local release_json="$stable_root/preview/release.json"
+    if [[ -f "$release_json" ]]; then
+        python3 - "$release_json" "$FIXTURES/$name/arm64.bin" <<'PY' || case_fail "release.json does not match the installed release"
+import hashlib
+import json
+import sys
+
+meta_path, blob_path = sys.argv[1], sys.argv[2]
+with open(meta_path) as handle:
+    meta = json.load(handle)
+with open(blob_path, "rb") as handle:
+    blob = handle.read()
+expected = {
+    "release_id": 101,
+    "tag": "v3.3.1-pre1",
+    "published_at": "2026-10-20T12:00:00Z",
+    "asset_id": 9002,
+    "url": "https://github.com/SteamDeckHomebrew/decky-loader/releases/download/v3.3.1-pre1/PluginLoader-arm64",
+    "size": len(blob),
+    "sha256": hashlib.sha256(blob).hexdigest(),
+}
+for key, value in expected.items():
+    if meta.get(key) != value:
+        raise SystemExit("release.json %s: %r != %r" % (key, meta.get(key), value))
+PY
+    else
+        case_fail "missing release.json"
+    fi
+
     local service="$FAKE/etc/systemd/system/plugin_loader.service"
     if [[ -f "$service" ]]; then
         grep -qF '/var/home/armada/homebrew/services/PluginLoader' "$service" ||
@@ -331,12 +517,12 @@ success_case() {
         if grep -qF '${HOMEBREW_FOLDER}' "$service"; then
             case_fail "service still contains \${HOMEBREW_FOLDER}"
         fi
-        grep -qF "Decky Loader service fixture $TARGET_TAG" "$service" ||
-            case_fail "service did not come from the $TARGET_TAG tag"
-        grep -qF "X-Armada-Fixture=service-prerelease.txt@$TARGET_TAG" "$service" ||
-            case_fail "service did not come from the prerelease fixture"
+        grep -qF "Decky Loader service fixture $STABLE_TAG" "$service" ||
+            case_fail "service did not come from the $STABLE_TAG tag"
+        grep -qF "X-Armada-Fixture=service-release.txt@$STABLE_TAG" "$service" ||
+            case_fail "service did not come from the stable fixture"
         if [[ -f "$service" ]] && ! cmp -s "$service" "$WORK/service.expected"; then
-            case_fail "installed service differs from the exact-tag prerelease fixture"
+            case_fail "installed service differs from the exact-tag stable fixture"
         fi
     else
         case_fail "missing plugin_loader.service"
@@ -348,12 +534,21 @@ success_case() {
         case_fail "plugin_loader.service not enabled"
 
     local plugin rel
-    for plugin in armada-control armada-store; do
+    for plugin in armada-control armada-store armada-emulation; do
         for rel in plugin.json package.json main.py py_modules/__init__.py dist/index.js; do
             assert_exists "$FAKE/usr/share/decky-plugins/$plugin/$rel"
         done
         assert_absent "$FAKE/usr/share/decky-plugins/$plugin/dist/index.js.map"
     done
+
+    for plugin in armada-store armada-emulation; do
+        assert_exists "$FAKE/usr/share/decky-plugins/$plugin/py_modules/armada_apps/__init__.py"
+    done
+    assert_absent "$FAKE/usr/share/decky-plugins/armada-control/py_modules/armada_apps"
+    assert_exists "$FAKE/usr/share/decky-plugins/armada-store/catalog-v1.json"
+    assert_exists "$FAKE/usr/share/decky-plugins/armada-store/icons/cpu.svg"
+    assert_exists "$FAKE/usr/share/decky-plugins/armada-emulation/catalog.json"
+    assert_exists "$FAKE/usr/share/decky-plugins/armada-emulation/templates/example"
 
     # The installed armada-control must be bundled from the Freedom Control
     # dependency source, not the legacy ctx/decky/armada-control tree.
@@ -377,17 +572,19 @@ success_case() {
 
     local downloads
     downloads=$(grep -c '/releases/download/' "$CURL_LOG" || true)
-    [[ "$downloads" -eq 1 ]] || case_fail "expected exactly one release asset download, got $downloads"
+    [[ "$downloads" -eq 3 ]] || case_fail "expected three pinned release asset downloads, got $downloads"
+    grep -qxF "https://github.com/SteamDeckHomebrew/decky-loader/releases/download/$STABLE_TAG/PluginLoader-arm64" "$CURL_LOG" ||
+        case_fail "did not download PluginLoader-arm64 from $STABLE_TAG"
     grep -qxF "https://github.com/SteamDeckHomebrew/decky-loader/releases/download/$TARGET_TAG/PluginLoader-arm64" "$CURL_LOG" ||
         case_fail "did not download PluginLoader-arm64 from $TARGET_TAG"
     if grep -qE '/PluginLoader$' "$CURL_LOG"; then
         case_fail "downloaded the x86 PluginLoader asset"
     fi
 
-    grep -qE "(raw\.githubusercontent\.com/SteamDeckHomebrew/decky-loader/|github\.com/SteamDeckHomebrew/decky-loader/raw/)(refs/tags/)?v3\.3\.0-pre1/dist/plugin_loader-prerelease\.service$" "$CURL_LOG" ||
-        case_fail "service not fetched from the $TARGET_TAG prerelease service"
-    if grep -qF 'plugin_loader-release.service' "$CURL_LOG"; then
-        case_fail "fetched the stable plugin_loader-release.service"
+    grep -qxF "https://raw.githubusercontent.com/SteamDeckHomebrew/decky-loader/$STABLE_TAG/dist/plugin_loader-release.service" "$CURL_LOG" ||
+        case_fail "service not fetched from the $STABLE_TAG release service"
+    if grep -qF 'plugin_loader-prerelease.service' "$CURL_LOG"; then
+        case_fail "fetched an unused prerelease service"
     fi
     if grep -qE 'decky-loader/(main|refs/heads/main)/' "$CURL_LOG"; then
         case_fail "fetched the service from main"
@@ -395,9 +592,12 @@ success_case() {
 }
 
 refusal_case() {
-    local name=$1 mode=$1
+    local name=$1 mode=${2:-$1} source=${3:-api}
     setup_case "$name"
     make_fixtures "$FIXTURES/$name" "$mode"
+    if [[ "$source" != api ]]; then
+        install_prefetched_releases "$source"
+    fi
 
     local rc=0
     run_bundle || rc=$?
@@ -406,13 +606,30 @@ refusal_case() {
         tail -n 20 "$WORK/$CASE.log" >&2 || true
     fi
 
-    assert_preview_release_list
+    if [[ "$source" == api ]]; then
+        assert_preview_release_list
+    else
+        assert_no_release_api
+        case "$source" in
+            prefetch-empty | prefetch-malformed)
+                if grep -qE '/releases/download/|/PluginLoader(-arm64)?$|plugin_loader-(release|prerelease)[.]service' "$CURL_LOG"; then
+                    case_fail "attempted downloads after an invalid prefetched release list"
+                fi
+                if grep -qxF "$TAG_URL" "$CURL_LOG"; then
+                    case_fail "used the release API despite an invalid prefetched release list"
+                fi
+                ;;
+        esac
+    fi
     assert_absent "$FAKE/usr/share/decky-loader/.loader.version"
+    assert_absent "$FAKE/usr/share/decky-loader/release.json"
+    assert_absent "$FAKE/usr/share/decky-loader/PluginLoader"
+    assert_absent "$FAKE/usr/share/decky-loader/preview/PluginLoader"
     if [[ -s "$SYSTEMCTL_LOG" ]]; then
         case_fail "enabled services after refusing the release"
     fi
 
-    case "$name" in
+    case "$mode" in
         missing-arm64)
             if grep -qE '/PluginLoader$' "$CURL_LOG"; then
                 case_fail "fell back to the x86 PluginLoader asset"
@@ -434,16 +651,33 @@ refusal_case() {
                 case_fail "installed a non-AArch64 ELF"
             fi
             ;;
-        no-preview)
+        size-mismatch)
+            grep -qxF "https://github.com/SteamDeckHomebrew/decky-loader/releases/download/$TARGET_TAG/PluginLoader-arm64" "$CURL_LOG" ||
+                case_fail "did not attempt the ARM64 asset"
+            ;;
+        bad-origin)
+            if grep -qF 'https://evil.example/PluginLoader-arm64' "$CURL_LOG"; then
+                case_fail "attempted to download an asset from a non-official origin"
+            fi
+            if grep -qE '/releases/download/' "$CURL_LOG"; then
+                case_fail "downloaded an asset despite a non-official asset origin"
+            fi
+            ;;
+        missing-digest)
+            if grep -qE '/releases/download/' "$CURL_LOG"; then
+                case_fail "downloaded an asset whose metadata lacks a digest"
+            fi
+            ;;
+        no-eligible|wrong-stable-track)
             local downloads
             downloads=$(grep -c '/releases/download/' "$CURL_LOG" || true)
             [[ "$downloads" -eq 0 ]] ||
-                case_fail "attempted $downloads asset download(s) without an eligible preview"
+                case_fail "attempted $downloads asset download(s) without an eligible release"
             if grep -qE '/PluginLoader(-arm64)?$' "$CURL_LOG"; then
-                case_fail "attempted a PluginLoader download without an eligible preview"
+                case_fail "attempted a PluginLoader download without an eligible release"
             fi
             if grep -qE 'plugin_loader-(release|prerelease)\.service' "$CURL_LOG"; then
-                case_fail "attempted a service fetch without an eligible preview"
+                case_fail "attempted a service fetch without an eligible release"
             fi
             assert_absent "$FAKE/usr/share/decky-loader/PluginLoader"
             assert_absent "$FAKE/etc/systemd/system/plugin_loader.service"
@@ -469,13 +703,24 @@ run_case() {
 # Expected service content is identical for every case; build it once.
 make_fixtures "$FIXTURES/_expected" success
 sed 's#${HOMEBREW_FOLDER}#/var/home/armada/homebrew#g' \
-    "$FIXTURES/_expected/service-prerelease.txt" >"$WORK/service.expected"
+    "$FIXTURES/_expected/service-release.txt" >"$WORK/service.expected"
 
 run_case success success_case
+run_case prefetched-success success_case prefetched-success prefetch
+run_case wrong-stable-track refusal_case wrong-stable-track wrong-stable-track prefetch
+run_case stable-only refusal_case stable-only stable-only api
+run_case prefetched-stable-only refusal_case prefetched-stable-only stable-only prefetch
 run_case missing-arm64 refusal_case missing-arm64
 run_case digest-mismatch refusal_case digest-mismatch
 run_case wrong-arch refusal_case wrong-arch
-run_case no-preview refusal_case no-preview
+run_case size-mismatch refusal_case size-mismatch
+run_case bad-origin refusal_case bad-origin
+run_case missing-digest refusal_case missing-digest
+run_case no-eligible refusal_case no-eligible
+run_case prefetched-empty refusal_case prefetched-empty success prefetch-empty
+run_case prefetched-malformed refusal_case prefetched-malformed success prefetch-malformed
+run_case prefetched-digest-mismatch refusal_case prefetched-digest-mismatch digest-mismatch prefetch
+run_case prefetched-wrong-arch refusal_case prefetched-wrong-arch wrong-arch prefetch
 
 if [[ $FAILED -ne 0 ]]; then
     printf '\n%d case(s) failed\n' "$FAILED" >&2

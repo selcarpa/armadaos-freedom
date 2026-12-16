@@ -28,7 +28,7 @@ SourceImage = module["SourceImage"]
 Error = module["Error"]
 EXT = ["bootc", "internals", "ostree-ext", "container", "image"]
 ORIGIN = "ostree-image-signed:docker://ghcr.io/armada-os/armada:beta"
-FREEDOM = "ghcr.io/mydanyi/armadaos-freedom"
+FREEDOM = "ghcr.io/armadaos-freedom/armadaos-freedom"
 FREEDOM_ORIGIN = "ostree-image-signed:docker://" + FREEDOM + ":testing"
 
 
@@ -36,7 +36,7 @@ def run(*args):
     return subprocess.check_output([str(arg) for arg in args], text=True, stderr=subprocess.STDOUT).strip()
 
 
-def oci(dest, marker, arch='arm64'):
+def oci(dest, marker, arch='arm64', *, legacy_channel=False):
     (dest / 'blobs/sha256').mkdir(parents=True)
 
     def blob(data, media):
@@ -59,6 +59,8 @@ def oci(dest, marker, arch='arm64'):
         {'usr/share/audit/content': marker.encode(),
          'usr/etc/audit.conf': b'factory=true\n'},
     ]:
+        if legacy_channel and 'var/lib/audit/seeded' in files:
+            files['var/lib/armada/update-channel'] = b'testing\n'
         stream = io.BytesIO()
         with tarfile.open(fileobj=stream, mode='w') as tar:
             dirs = sorted({str(parent) for f in files for parent in Path(f).parents
@@ -71,6 +73,8 @@ def oci(dest, marker, arch='arm64'):
             for f, data in files.items():
                 info = tarfile.TarInfo(f)
                 info.mode = 0o644
+                if f == 'var/lib/armada/update-channel':
+                    info.uid = info.gid = 1000
                 info.size = len(data)
                 tar.addfile(info, io.BytesIO(data))
         layers.append(blob(stream.getvalue(), 'application/vnd.oci.image.layer.v1.tar'))
@@ -95,7 +99,11 @@ def seed_manifest_digest(fixture):
 class SourceTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="installer-source-test.")
+        # Fedora's OSTree marks every deployment root immutable, which makes the
+        # owned temporary tree undeletable (EPERM). Clear that flag first; it is
+        # registered after the directory cleanup so it runs before it.
         self.addCleanup(self.temp.cleanup)
+        self.addCleanup(self.clear_immutable_deployments)
         self.work = Path(self.temp.name)
         self.path = self.work / "repo"
         run("ostree", "init", f"--repo={self.path}", "--mode=bare")
@@ -110,6 +118,29 @@ class SourceTests(unittest.TestCase):
         self.deployment.set_origin(self.origin)
         self.prepared = self.work / "prepared"
         self.prepared.mkdir()
+
+    def clear_immutable_deployments(self):
+        """Drop the immutable flag OSTree sets on deployment roots in this fixture.
+
+        Only directories below the owned temporary root are visited, symlinks are
+        never followed, and a directory counts as a deployment root only when it
+        holds the .ostree.cfs child OSTree writes there. Nothing else is touched.
+        """
+        root = os.path.realpath(self.temp.name)
+        pending = [root]
+        while pending:
+            current = pending.pop()
+            names = set(os.listdir(current))
+            if ".ostree.cfs" in names:
+                run("chattr", "-i", current)
+            for name in names:
+                path = os.path.join(current, name)
+                if os.path.islink(path) or not os.path.isdir(path):
+                    continue
+                real = os.path.realpath(path)
+                if os.path.commonpath((root, real)) != root:
+                    continue
+                pending.append(real)
 
     def refs(self):
         return run("ostree", "refs", f"--repo={self.path}").splitlines()
@@ -220,8 +251,21 @@ class SourceTests(unittest.TestCase):
         self.check_deployment_history(1)
 
     def test_pending_image_does_not_change_selected_commit(self):
+        before_refs = {
+            r for r in self.refs() if r.startswith('ostree/container/image/')
+        }
         run(*EXT, "pull", self.path, oci(self.work / "v2", "pending image"))
-        pending_ref = next(r for r in self.refs() if "/v2_3A_latest" in r)
+        after_refs = {
+            r for r in self.refs() if r.startswith('ostree/container/image/')
+        }
+        new_refs = sorted(after_refs - before_refs)
+        self.assertEqual(
+            len(new_refs), 1,
+            f"expected exactly one new image ref after pull; "
+            f"before={sorted(before_refs)!r} after={sorted(after_refs)!r} "
+            f"new={new_refs!r}",
+        )
+        pending_ref = new_refs[0]
         pending = run("ostree", "rev-parse", f"--repo={self.path}", pending_ref)
         run("ostree", "refs", f"--repo={self.path}", "--force", f"--create={self.image_ref}", pending)
         before = {ref: run("ostree", "rev-parse", f"--repo={self.path}", ref) for ref in self.refs()}
@@ -327,10 +371,18 @@ class SourceTests(unittest.TestCase):
     def test_native_image_bindings(self):
         native = run("ostree", "commit", f"--repo={self.path}", "--branch=native",
                      "--parent=none", f"--tree=ref={self.commit}")
-        image = f"oci:{self.work}/native:latest"
+        image = f"oci:{self.work}/native-roundtrip:latest"
         run("bootc", "internals", "ostree-ext", "container", "encapsulate", "--repo", self.path, native, image)
+        before = {r for r in self.refs() if r.startswith('ostree/container/image/')}
         run(*EXT, "pull", self.path, "ostree-unverified-image:" + image)
-        image_ref = next(r for r in self.refs() if "/native_3A_latest" in r)
+        after = {r for r in self.refs() if r.startswith('ostree/container/image/')}
+        new_refs = sorted(after - before)
+        self.assertEqual(
+            len(new_refs), 1,
+            f"expected exactly one new image ref after pull; "
+            f"before={sorted(before)!r} after={sorted(after)!r} new={new_refs!r}",
+        )
+        image_ref = new_refs[0]
         self.commit = run("ostree", "rev-parse", f"--repo={self.path}", image_ref)
         self.deployment = OSTree.Deployment.new(0, "default", self.commit, 2, None, 0)
         self.deployment.set_origin(self.origin)
@@ -384,9 +436,16 @@ class SourceTests(unittest.TestCase):
                 SourceImage.from_seed(self.repo, self.commit, FREEDOM_ORIGIN, digest)
 
     def test_seed_selects_explicit_commit_over_newer_import(self):
+        before = {r for r in self.refs() if r.startswith('ostree/container/image/')}
         run(*EXT, "pull", self.path, oci(self.work / "v2", "newer image"))
-        newer_ref = next(r for r in self.refs() if "/v2_3A_latest" in r)
-        newer = run("ostree", "rev-parse", f"--repo={self.path}", newer_ref)
+        after = {r for r in self.refs() if r.startswith('ostree/container/image/')}
+        new_refs = sorted(after - before)
+        self.assertEqual(
+            len(new_refs), 1,
+            f"expected exactly one new image ref after pull; "
+            f"before={sorted(before)!r} after={sorted(after)!r} new={new_refs!r}",
+        )
+        newer = run("ostree", "rev-parse", f"--repo={self.path}", new_refs[0])
         self.assertNotEqual(newer, self.commit)
         self.source = SourceImage.from_seed(
             self.repo, self.commit, FREEDOM_ORIGIN, seed_manifest_digest(self.work / "v1"))
@@ -645,6 +704,44 @@ class SourceTests(unittest.TestCase):
         for command in observer:
             self.assertNotIn(command[0], ("sfdisk", "dd", "mkfs.btrfs", "mkfs.ext4", "systemd-inhibit"), command)
             self.assertNotEqual(command[0], str(module["BOOTIMG"]))
+
+    def test_fresh_deploy_tree_defaults_to_stable_for_each_source_channel(self):
+        current_digest = seed_manifest_digest(self.work / "v1")
+        legacy = self.work / "legacy-channel-seed"
+        legacy_ref = oci(legacy, "legacy preview image", legacy_channel=True)
+        run(*EXT, "pull", self.path, legacy_ref)
+        legacy_digest = seed_manifest_digest(legacy)
+        legacy_image_ref = next(r for r in self.refs()
+                                if r.startswith("ostree/container/image/") and r != self.image_ref)
+        legacy_commit = run("ostree", "rev-parse", f"--repo={self.path}", legacy_image_ref)
+        seed_checkout = self.work / "legacy-channel-checkout"
+        run("ostree", "checkout", f"--repo={self.path}", "--subpath=/var",
+            legacy_commit, seed_checkout)
+        seed_file = seed_checkout / "lib/armada/update-channel"
+        self.assertEqual(seed_file.read_text(), "testing\n")
+        self.assertEqual((seed_file.stat().st_uid, seed_file.stat().st_gid), (1000, 1000))
+        for channel in ("stable", "beta", "testing"):
+            with self.subTest(source_channel=channel):
+                origin = f"ostree-image-signed:docker://{FREEDOM}:{channel}"
+                commit, digest = ((legacy_commit, legacy_digest) if channel == "testing"
+                                  else (self.commit, current_digest))
+                source = SourceImage.from_seed(self.repo, commit, origin, digest)
+                target = self.work / f"channel-target-{channel}"
+                target.mkdir()
+                run("ostree", "admin", "init-fs", "--modern", target)
+                (target / "var/home").mkdir(parents=True, exist_ok=True)
+                job = module["Installation"](None)
+                job.work = self.work / f"channel-work-{channel}"
+                job.work.mkdir()
+                job.deploy_tree(target, source, {"boot": "boot-uuid", "root": "root-uuid"},
+                                ["quiet"], boot_method="kshimc")
+                origin_file, = (target / "ostree/deploy/default/deploy").glob("*.origin")
+                self.assertIn(f"container-image-reference={origin}", origin_file.read_text().splitlines())
+                channel_file = target / "var/lib/armada/update-channel"
+                self.assertEqual(channel_file.read_text(), "stable\n")
+                info = channel_file.stat()
+                self.assertEqual(info.st_mode & 0o777, 0o644)
+                self.assertEqual((info.st_uid, info.st_gid), (0, 0))
 
     def test_configure_kshimc_rejects_escaping_or_missing_boot_assets(self):
         self.prepare()

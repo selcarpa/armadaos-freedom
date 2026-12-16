@@ -13,7 +13,6 @@ ARG GAMESCOPE_REF
 ARG GAMESCOPE_SESSION_REF
 ARG GAMESCOPE_SESSION_STEAM_REF
 ARG KWIN_REF
-ARG PLASMA_MOBILE_REF
 ARG POWERDEVIL_REF
 ARG PROTONTRICKS_REF
 ARG KERNEL_REF
@@ -21,6 +20,7 @@ ARG INPUTPLUMBER_REF
 ARG STEAMOS_MANAGER_REF
 ARG NETWORKMANAGER_REF
 ARG WPA_SUPPLICANT_REF
+ARG WIREPLUMBER_REF
 ARG SCX_SCHEDS_REF
 ARG JUPITER_HW_SUPPORT_REF
 ARG MESA_ANDROID_REF
@@ -32,6 +32,8 @@ ARG ARMADA_RGB_REF
 ARG UMTP_RESPONDER_REF
 ARG KSHIM_TOOLS_REF
 ARG BTOP_CN_REF
+ARG HEXAGONRPC_REF
+ARG IIO_SENSOR_PROXY_REF
 
 FROM ${STEAM_BOOTSTRAP_REF} AS steam-bootstrap
 
@@ -49,8 +51,6 @@ FROM ${GAMESCOPE_SESSION_STEAM_REF} AS gamescope-session-steam
 
 FROM ${KWIN_REF} AS kwin
 
-FROM ${PLASMA_MOBILE_REF} AS plasma-mobile
-
 FROM ${POWERDEVIL_REF} AS powerdevil
 
 FROM ${PROTONTRICKS_REF} AS protontricks
@@ -64,6 +64,8 @@ FROM ${STEAMOS_MANAGER_REF} AS steamos-manager
 FROM ${NETWORKMANAGER_REF} AS networkmanager
 
 FROM ${WPA_SUPPLICANT_REF} AS wpa_supplicant
+
+FROM ${WIREPLUMBER_REF} AS wireplumber
 
 FROM ${SCX_SCHEDS_REF} AS scx-scheds
 
@@ -87,22 +89,103 @@ FROM ${KSHIM_TOOLS_REF} AS kshim-tools
 
 FROM ${BTOP_CN_REF} AS btop-cn
 
+FROM ${HEXAGONRPC_REF} AS hexagonrpc
+
+FROM ${IIO_SENSOR_PROXY_REF} AS iio-sensor-proxy
+
 FROM docker.io/library/node:22-slim AS decky-build
 WORKDIR /build/freedom-control
 COPY decky/freedom-control/decky/armada-control/package.json decky/freedom-control/decky/armada-control/package-lock.json ./
 RUN npm ci
 COPY decky/freedom-control/decky/armada-control/ ./
 RUN npm test && npm run build
+COPY decky/shared/ /build/shared/
 WORKDIR /build/armada-store
 COPY decky/armada-store/package.json decky/armada-store/package-lock.json ./
 RUN npm ci
 COPY decky/armada-store/ ./
-RUN npm run build
+RUN npm test && npm run build
+WORKDIR /build/armada-emulation
+COPY decky/armada-emulation/package.json decky/armada-emulation/package-lock.json ./
+RUN npm ci
+COPY decky/armada-emulation/ ./
+RUN npm test && npm run build
+
+FROM mcr.microsoft.com/dotnet/sdk:10.0.401 AS boot-tool-builder
+
+ARG DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        python3 \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /boot-tool-src
+ARG BOOT_TOOL_SOURCE=_build-boot-tool
+COPY ${BOOT_TOOL_SOURCE}/ ./
+RUN python3 tools/publish-boot-tool.py \
+        --rid linux-arm64 \
+        --inputs tools/boot-tool-inputs \
+        --output /boot-tool-output \
+    && python3 tools/verify-boot-tool.py /boot-tool-output
+
+FROM scratch AS update-boot-tool
+COPY --from=boot-tool-builder /boot-tool-output/ /usr/libexec/armada/boot-tool/
+COPY --from=boot-tool-builder /boot-tool-src/boot-tool-source.json /usr/share/armada/updates/boot-tool-source.json
+
+FROM ubuntu:24.04 AS update-runtime
+
+ARG DEBIAN_FRONTEND=noninteractive
+ENV LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        coreutils \
+        findutils \
+        grep \
+        sed \
+        tar \
+        git \
+        cmake \
+        ninja-build \
+        gcc-aarch64-linux-gnu \
+        g++-aarch64-linux-gnu \
+        binutils-aarch64-linux-gnu \
+        binutils \
+        python3 \
+        python3-venv \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python3 -m venv /opt/kconfig \
+    && /opt/kconfig/bin/pip install --no-cache-dir --disable-pip-version-check kconfiglib==14.1.0
+
+ENV PATH="/opt/kconfig/bin:${PATH}"
+
+COPY build_files/build-edl-runtime.sh build_files/edl_device_config.py build_files/edl-devices.json /runtime-source/build_files/
+COPY system_files/etc/pki/containers/armadaos-freedom.pub /runtime-source/system_files/etc/pki/containers/armadaos-freedom.pub
+COPY build_files/update_ab_inspect.c build_files/update_ufs_boot.c build_files/update_ufs_boot.h /runtime-source/build_files/
+COPY devices/lenovo-tb323fu/boot/kshim-success-source /runtime-source/devices/lenovo-tb323fu/boot/kshim-success-source
+
+RUN bash /runtime-source/build_files/build-edl-runtime.sh --source /runtime-source --work /runtime-build --jobs 4
+
+RUN aarch64-linux-gnu-gcc -std=c11 -O2 -Wall -Wextra -Werror \
+        -fPIC -fvisibility=hidden -shared -Wl,-z,relro,-z,now \
+        -I/runtime-source/devices/lenovo-tb323fu/boot/kshim-success-source/src/include \
+        /runtime-source/build_files/update_ab_inspect.c \
+        /runtime-source/build_files/update_ufs_boot.c \
+        /runtime-source/devices/lenovo-tb323fu/boot/kshim-success-source/src/core/storage_ab.c \
+        /runtime-source/devices/lenovo-tb323fu/boot/kshim-success-source/src/core/storage_block.c \
+        -o /runtime-build/libarmada-update-ab.so
 
 FROM scratch AS ctx
 COPY build_files /build_files/
+COPY --from=update-runtime /runtime-build/runtimes/ /armada-runtimes/
 COPY decky /decky/
 COPY system_files /system_files/
+COPY --from=update-boot-tool / /system_files/
+COPY --from=update-runtime /runtime-build/libarmada-update-ab.so /system_files/usr/libexec/armada/libarmada-update-ab.so
 COPY --chmod=0755 system_files/usr/bin/armada-reboot-edl /system_files/usr/bin/armada-reboot-edl
 # TB323FU's two connectors share one controller. Reuse its tested routing
 # components in the common image; the helper checks the board compatible.
@@ -123,12 +206,23 @@ COPY devices/lenovo-tb323fu/kernel/tb323fu-linux-11a25bf8/tb323fu-linux-11a25bf8
 COPY devices/lenovo-tb323fu/kernel/tb323fu-linux-11a25bf8/tb323fu-linux-11a25bf89b65fff48112a91a0b25bc247e7736d8/userspace/platform/systemd/system/tb323fu-audio.service /tb323fu-audio/tb323fu-audio.service
 COPY devices/lenovo-tb323fu/kernel/tb323fu-linux-11a25bf8/tb323fu-linux-11a25bf89b65fff48112a91a0b25bc247e7736d8/userspace/platform/etc/tb323fu/audio.conf /tb323fu-audio/audio.conf
 COPY devices/lenovo-tb323fu/firmware/audio/ /tb323fu-audio/firmware/
+# TB323FU CDSP: the signed vendor compute firmware, verified at build time
+# against devices/lenovo-tb323fu/firmware/compute/SHA256SUMS. It ships as a
+# bundle and is staged only on the exact lenovo,baldur board.
+COPY devices/lenovo-tb323fu/firmware/compute/ /tb323fu-cdsp/firmware/
 COPY devices/lenovo-tb323fu/rootfs/usr/libexec/tb323fu/tb323fu-speaker-gain /tb323fu-audio/tb323fu-speaker-gain
 COPY devices/lenovo-tb323fu/rootfs/usr/lib/systemd/user/tb323fu-speaker-gain.service /tb323fu-audio/tb323fu-speaker-gain.service
 COPY devices/lenovo-tb323fu/rootfs/usr/share/tb323fu/pipewire/tb323fu-speakers-protection.json /tb323fu-audio/tb323fu-speakers-protection.json
 COPY devices/lenovo-tb323fu/rootfs/usr/share/wireplumber/wireplumber.conf.d/61-tb323fu-speakers-dsp.conf /tb323fu-audio/61-tb323fu-speakers-dsp.conf
-# Selected SM8850 companions come from Freedom Control; shared defaults and
-# performance helpers remain owned by this repository.
+# TB710FU: the unit's own DSP, GPU zap, video codec, touch and amplifier firmware, verified
+# at build time against devices/lenovo-tb710fu/firmware/SHA256SUMS and
+# installed at the paths its device tree names.
+COPY devices/lenovo-tb710fu/firmware/ /tb710fu-firmware/
+# Power ownership split: Freedom Control provides the daemon, the TB323FU
+# board profile and the SM8850 chip layer. Shared defaults and runtime helpers
+# (armada_perf.py, power-profiles.conf, game-tweaks.json) stay owned here.
+# The former root copies of these paths have been removed; these COPY layers
+# install the canonical files straight from Freedom Control.
 COPY decky/freedom-control/system_files/usr/libexec/armada/armada-powerd /system_files/usr/libexec/armada/armada-powerd
 COPY decky/freedom-control/system_files/usr/lib/armada/devices/lenovo-tb323fu.conf /system_files/usr/lib/armada/devices/lenovo-tb323fu.conf
 COPY decky/freedom-control/system_files/usr/share/armada/power-profiles-SM8850.conf /system_files/usr/share/armada/power-profiles-SM8850.conf
@@ -136,6 +230,10 @@ COPY decky/freedom-control/system_files/usr/share/armada/power-profiles-SM8850.c
 FROM ${BASE_IMAGE} AS armada-rootfs
 ARG ARMADA_VERSION=unknown
 LABEL org.opencontainers.image.version="${ARMADA_VERSION}"
+# CI sets the published labels through the chunkah config; this one is for
+# local builds, so build-edl-package-local can pass the image's revision on.
+ARG ARMADA_REVISION=unknown
+LABEL org.opencontainers.image.revision="${ARMADA_REVISION}"
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=steam-bootstrap,source=/steam-bootstrap,target=/packages/steam-bootstrap \
@@ -146,7 +244,6 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=gamescope-session,source=/rpms,target=/packages/gamescope-session \
     --mount=type=bind,from=gamescope-session-steam,source=/rpms,target=/packages/gamescope-session-steam \
     --mount=type=bind,from=kwin,source=/rpms,target=/packages/kwin \
-    --mount=type=bind,from=plasma-mobile,source=/rpms,target=/packages/plasma-mobile \
     --mount=type=bind,from=powerdevil,source=/rpms,target=/packages/powerdevil \
     --mount=type=bind,from=protontricks,source=/rpms,target=/packages/protontricks \
     --mount=type=bind,from=kernel,source=/kernel,target=/packages/kernel \
@@ -154,6 +251,7 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=steamos-manager,source=/rpms,target=/packages/steamos-manager \
     --mount=type=bind,from=networkmanager,source=/rpms,target=/packages/networkmanager \
     --mount=type=bind,from=wpa_supplicant,source=/rpms,target=/packages/wpa_supplicant \
+    --mount=type=bind,from=wireplumber,source=/rpms,target=/packages/wireplumber \
     --mount=type=bind,from=scx-scheds,source=/rpms,target=/packages/scx-scheds \
     --mount=type=bind,from=jupiter-hw-support,source=/rpms,target=/packages/jupiter-hw-support \
     --mount=type=bind,from=mesa-android,source=/,target=/packages/mesa-android \
@@ -165,8 +263,12 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=bind,from=umtp-responder,source=/rpms,target=/packages/umtp-responder \
     --mount=type=bind,from=kshim-tools,source=/kshim-tools,target=/packages/kshim-tools \
     --mount=type=bind,from=btop-cn,source=/rpms,target=/packages/btop-cn \
+    --mount=type=bind,from=hexagonrpc,source=/rpms,target=/packages/hexagonrpc \
+    --mount=type=bind,from=iio-sensor-proxy,source=/rpms,target=/packages/iio-sensor-proxy \
     --mount=type=bind,from=decky-build,source=/build/freedom-control/dist,target=/packages/decky-dist \
     --mount=type=bind,from=decky-build,source=/build/armada-store/dist,target=/packages/decky-store-dist \
+    --mount=type=bind,from=decky-build,source=/build/armada-emulation/dist,target=/packages/decky-emulation-dist \
+    --mount=type=secret,id=decky_releases,target=/run/secrets/decky_releases,required=false \
     --mount=type=cache,dst=/var/cache \
     --mount=type=cache,dst=/var/log \
     --mount=type=tmpfs,dst=/tmp \

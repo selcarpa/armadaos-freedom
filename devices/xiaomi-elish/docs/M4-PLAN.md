@@ -72,12 +72,40 @@ NT36536；两者都匹配 `novatek,NVT-ts-spi`，且 vendor 驱动共享 `nvt_*`
 - 分支已推送到 fork：`origin/feat/elish-m4`。
 - TB323FU：模块和 DTB 绑定已离线核对；实机触摸回归待硬件。
 
-### M4.2 桌面层 rootfs 验证
+### M4.2 桌面层 rootfs 验证（准备中）
 
 **现状**
 
 已证明的是 evdev 原始坐标与原生竖屏 1600×2560 scanout 一致、四角对齐；尚未证明
 2560×1600 横屏桌面下 KWin/libinput 的旋转和映射正确。
+
+**rootfs 来源（2026-12-17 核对）**
+
+- 本仓库不携带 rootfs。系统镜像沿用上游 [ArmadaOS](https://github.com/armada-os/armada)
+  的 bootc 基础：`Containerfile` 以 `quay.io/fedora/fedora-bootc:44` 为基础，叠加
+  ArmadaOS 包（`ghcr.io/mydanyi/armada/pkg` / `ghcr.io/armada-os/armada/pkg`）；
+  `just build` 产出的是 bootc OCI 镜像，**不是可直接刷平板的镜像**。
+- 上游预构建 rootfs 来源：
+  1. OCI bootc 镜像 `ghcr.io/armada-os/armada:testing`：arm64，2026-12-16 版本
+     `20261216.a3e3e42`，约 6.77 GB 压缩、128 层；
+  2. 上游 release 磁盘镜像 `https://downloads.armadaos.dev/release/armada-20260926.img.gz`
+     （约 6.27 GB）：btrfs 里的 OSTree 部署；TB323FU 安装器的
+     `tools/install/distros/armada.sh` + `rootfs/armada/build-rootfs.sh` 使用它，
+     把部署和 `/var` 拷成普通 ext4 root，移除其内核，换成本机内核模块/固件。
+- elish 尚无安装流程，kShimC 的 disk boot 目前不含 ELISH
+  （`device_board_has_disk_boot()` 只含 TB322FC/TB323FU/TB710FU）。M4.2 临时验证路径：
+  rootfs 写入 USB（ext4；elish DTS 有 USB-C OTG/USB2，内核有 USB storage/ext4，
+  `dwc3-qcom` 为模块），用临时 initramfs 加载模块、挂载 rootfs 并 `switch_root`；
+  正式安装流程留 M6。
+
+**M4.2 下一步**
+
+1. 拉取上游 ArmadaOS OCI 镜像并 unpack（当前进行中）；
+2. 叠加 elish 的 `device-env`、`xiaomi-elish.conf`、7.2.6 modules 和 nt36523 固件，
+   生成 ext4 rootfs 镜像；
+3. 构建临时 USB boot initramfs（USB PHY/dwc3 模块 + mount + switch_root）和对应
+   elish boot 镜像（本仓库内核/DTB、`selinux=0`）；
+4. 上机验证 libinput/KWin 横屏、四角、10 点和手势，再决定校准矩阵。
 
 **要做的事**
 
@@ -101,9 +129,12 @@ NT36536；两者都匹配 `novatek,NVT-ts-spi`，且 vendor 驱动共享 `nvt_*`
 - libinput 识别为 touchscreen，KWin/Plasma 点击、拖拽、双指滚动/缩放正常；
 - 校准矩阵有明确结论（空或具体值），并有测试覆盖。
 
-**阻塞**
+**阻塞与风险**
 
-没有可启动的桌面 rootfs；M6 安装流程或临时 USB rootfs 就绪后才能完成。
+- 目前没有可启动的桌面 rootfs；正在准备临时 USB 方案；
+- 需确认 elish USB-C OTG 能带 USB 盘（供电/角色切换）；
+- 上游 rootfs 与本 fork 的 elish profile/模块不同，需要叠加和筛选；
+- 正式安装流程仍属 M6。
 
 ### M4.3 手写笔（无硬件，待验证）
 

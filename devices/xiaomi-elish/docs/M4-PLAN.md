@@ -11,7 +11,7 @@
 
 M4 只包含 M3 的剩余项，不再重复已经完成的触摸 bring-up。
 
-### M4.1 统一内核驱动共存（驱动实现与上游合并已完成；合并后内核已编译，待实机回归）
+### M4.1 统一内核驱动共存（已完成：elish 实机通过，TB323FU 离线验证）
 
 **问题**
 
@@ -62,7 +62,13 @@ NT36536；两者都匹配 `novatek,NVT-ts-spi`，且 vendor 驱动共享 `nvt_*`
 - 合并后的内核已用干净工作目录全量编译通过（356 项补丁全部应用）：NT36523=y、
   NT36536=m，elish DTB 绑定 `novatek,nt36523-ts-spi`。新回归镜像：
   `_build/elish-m4/boot-touch-test-v9-unified-merged/boot-ktz-touch-test-v9-unified-merged.img`
-  （sha `ed79b3d0…`，247 项 offline PASS，runtime `088d7673…`），**等待实机触摸回归**。
+  （sha `ed79b3d0…`，247 项 offline PASS，runtime `088d7673…`）。
+- **2026-12-17 实机结果**：合并后镜像触屏可用、10 指正常、原生竖屏四角坐标正常；
+  手写笔按计划暂不测试。M4.1 收束：**elish 实机通过**；**TB323FU 无硬件，仅完成
+  模块构建/无未定义 `nvt_*` 符号/DTB 绑定离线验证，实机回归未做**。
+- 固件下载的验证方法：当前测试 init 在 init 启动后 8 s 和 22 s 各 dump 一次 kmsg，
+  22 s 那段应包含 `Update firmware success!`（或 `Download Firmware failed` 等失败
+  信息）；触摸在约 20 s 后可用本身也证明 host-download 固件已成功加载。
 - 分支已推送到 fork：`origin/feat/elish-m4`。
 - TB323FU：模块和 DTB 绑定已离线核对；实机触摸回归待硬件。
 

@@ -98,14 +98,32 @@ NT36536；两者都匹配 `novatek,NVT-ts-spi`，且 vendor 驱动共享 `nvt_*`
   `dwc3-qcom` 为模块），用临时 initramfs 加载模块、挂载 rootfs 并 `switch_root`；
   正式安装流程留 M6。
 
-**M4.2 下一步**
+**M4.2 准备进度（2026-12-17）**
 
-1. 拉取上游 ArmadaOS OCI 镜像并 unpack（当前进行中）；
-2. 叠加 elish 的 `device-env`、`xiaomi-elish.conf`、7.2.6 modules 和 nt36523 固件，
-   生成 ext4 rootfs 镜像；
-3. 构建临时 USB boot initramfs（USB PHY/dwc3 模块 + mount + switch_root）和对应
-   elish boot 镜像（本仓库内核/DTB、`selinux=0`）；
-4. 上机验证 libinput/KWin 横屏、四角、10 点和手势，再决定校准矩阵。
+- 已拉取并解包上游 OCI `ghcr.io/armada-os/armada:testing`（Armada
+  `20261216.a3e3e42`，arm64）；解包后 rootfs 约 14 GB。
+- 已叠加：
+  - `system_files/usr/libexec/armada/device-env` 和 `xiaomi-elish.conf`；
+  - 合并后 kernel 的 7.2.6 modules；
+  - `novatek_nt36523_k81a_fw02.bin` / `fw01.bin` 触摸固件。
+- 已生成 20 GB ext4 rootfs（label `elish-root`）：
+  `_build/elish-m4/rootfs/elish-rootfs.ext4`。
+- 已构建临时 initramfs：
+  - 加载 `phy-qcom-qusb2.ko`、`dwc3-qcom.ko`；
+  - 等待 USB ext4 rootfs，挂载后 `switch_root` 到 `/sbin/init`；
+  - 同时携带触摸固件与 a650 GPU 固件，避免早期 probe 失败；
+  - `_build/elish-m4/rootfs/initramfs-rootfs.cpio.gz`。
+- 已打 USB 测试 boot 镜像：
+  `_build/elish-m4/boot-rootfs-usb-test/boot-ktz-rootfs-usb-test.img`
+  （sha `29131c3f…`，247 项 offline PASS）。
+
+**剩余验证**
+
+1. 用户将 `elish-rootfs.ext4` 写入 ≥20 GB 的 USB 盘（整盘写入，会清空该盘）；
+2. 插在 elish USB-C 口，`fastboot boot` 上面的 boot 镜像；
+3. 观察 `TOUCHTEST: rootfs:` 日志：找到 USB rootfs 后启动 systemd/桌面；若一直
+   `waiting for USB rootfs`，先排查 USB-C OTG host 供电/角色切换；
+4. 进入 Plasma 桌面后验证 libinput、横屏四角、10 点和手势，再决定校准矩阵。
 
 **要做的事**
 

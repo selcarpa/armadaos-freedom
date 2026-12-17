@@ -356,8 +356,9 @@ Android 回退已验证：同一镜像在菜单里回选「原厂 Android」可�
 - **M4 触屏收尾**：统一内核驱动共存已实现并合并上游 `d3b3c25`（NT36523 独立 compatible，
   NT36536 模块；kShim 84 项测试通过，runtime 已重建），分支已推送
   `origin/feat/elish-m4`；合并后镜像已实机验证触摸可用（10 指、原生竖屏四角坐标正常），
-  M4.1 收束；TB323FU 无硬件，仅离线验证；M4.2 已开始准备上游 ArmadaOS rootfs 与临时
-  USB 启动路径，M4.3 手写笔待后续。详见 [M4-PLAN.md](docs/M4-PLAN.md)。
+  M4.1 收束；TB323FU 无硬件，仅离线验证；M4.2 已准备上游 ArmadaOS 临时 USB rootfs +
+  自定义 initramfs + 测试 boot 镜像，待实机验证。M4.3 手写笔待后续。
+  详见 [M4-PLAN.md](docs/M4-PLAN.md)。
 - M5 音频：CS35L41 ×4 + WCD938x 在 sm8250-sndcard 布线 + ALSA UCM。
 - M6 充电/电量（双电芯）、WiFi/BT、相机节点、安装流程与 OTA（`armada-kshim-sync` 需按
   `xiaomi,elish` 匹配）。

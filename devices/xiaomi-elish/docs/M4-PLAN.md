@@ -11,7 +11,7 @@
 
 M4 只包含 M3 的剩余项，不再重复已经完成的触摸 bring-up。
 
-### M4.1 统一内核驱动共存（驱动实现与上游合并已完成；合并后编译/实机回归待做）
+### M4.1 统一内核驱动共存（驱动实现与上游合并已完成；合并后内核已编译，待实机回归）
 
 **问题**
 
@@ -56,11 +56,14 @@ NT36536；两者都匹配 `novatek,NVT-ts-spi`，且 vendor 驱动共享 `nvt_*`
 - 已合并上游 `d3b3c25`（469 个提交）：保留上游 TB710FU/SM8650 枚举并追加
   ELISH/SM8250；合并后的 kShim 84 项 host 测试通过；elish runtime 已用新源码重建
   （sha `088d7673…`）。
-- 合并后的内核补丁序列共 356 项全部应用，上游 host source checks 通过；完整内核编译
-  与新 runtime 的 elish 镜像回归待做。合并前的回归镜像：
+- 2026-12-17：合并前的统一内核镜像
   `_build/elish-m4/boot-touch-test-v9-unified/boot-ktz-touch-test-v9-unified.img`
-  （sha `5a3f4ae9…`，247 项 offline PASS，**不代表合并后内核**）。
-- 分支已推送到 fork：`origin/feat/elish-m4`，当前 HEAD `88f61156`（文档提交）。
+  （sha `5a3f4ae9…`）已在 CSOT 实机验证触摸通过（10 点、原生竖屏坐标）；手写笔按计划暂不测试。
+- 合并后的内核已用干净工作目录全量编译通过（356 项补丁全部应用）：NT36523=y、
+  NT36536=m，elish DTB 绑定 `novatek,nt36523-ts-spi`。新回归镜像：
+  `_build/elish-m4/boot-touch-test-v9-unified-merged/boot-ktz-touch-test-v9-unified-merged.img`
+  （sha `ed79b3d0…`，247 项 offline PASS，runtime `088d7673…`），**等待实机触摸回归**。
+- 分支已推送到 fork：`origin/feat/elish-m4`。
 - TB323FU：模块和 DTB 绑定已离线核对；实机触摸回归待硬件。
 
 ### M4.2 桌面层 rootfs 验证

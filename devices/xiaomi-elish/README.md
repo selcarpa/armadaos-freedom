@@ -355,8 +355,8 @@ Android 回退已验证：同一镜像在菜单里回选「原厂 Android」可�
   完成记录见 [M3-NEXT-STEPS.md](docs/M3-NEXT-STEPS.md)。
 - **M4 触屏收尾**：统一内核驱动共存已实现并合并上游 `d3b3c25`（NT36523 独立 compatible，
   NT36536 模块；kShim 84 项测试通过，runtime 已重建），分支已推送
-  `origin/feat/elish-m4`；合并后内核编译与实机回归待做，桌面层 rootfs 校准、
-  手写笔仍待后续。详见 [M4-PLAN.md](docs/M4-PLAN.md)。
+  `origin/feat/elish-m4`；合并前统一内核已实机触摸通过，合并后内核已全量编译并生成
+  回归镜像，待实机确认；桌面层 rootfs 校准、手写笔仍待后续。详见 [M4-PLAN.md](docs/M4-PLAN.md)。
 - M5 音频：CS35L41 ×4 + WCD938x 在 sm8250-sndcard 布线 + ALSA UCM。
 - M6 充电/电量（双电芯）、WiFi/BT、相机节点、安装流程与 OTA（`armada-kshim-sync` 需按
   `xiaomi,elish` 匹配）。

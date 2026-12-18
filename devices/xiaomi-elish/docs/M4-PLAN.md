@@ -72,12 +72,12 @@ NT36536；两者都匹配 `novatek,NVT-ts-spi`，且 vendor 驱动共享 `nvt_*`
 - 分支已推送到 fork：`origin/feat/elish-m4`。
 - TB323FU：模块和 DTB 绑定已离线核对；实机触摸回归待硬件。
 
-### M4.2 桌面层 rootfs 验证（准备中）
+### M4.2 桌面层 rootfs 验证（2026-12-18 实机进入 Plasma 桌面，触摸可用）
 
-**现状**
+**结论**
 
-已证明的是 evdev 原始坐标与原生竖屏 1600×2560 scanout 一致、四角对齐；尚未证明
-2560×1600 横屏桌面下 KWin/libinput 的旋转和映射正确。
+USB rootfs 引导链路已打通：USB-C OTG 枚举 U 盘 → 按 ext4 label `elish-root` 匹配 →
+`switch_root` → systemd → ArmadaOS/Plasma 桌面，**桌面触摸可用**。
 
 **rootfs 来源（2026-12-17 核对）**
 
@@ -94,65 +94,56 @@ NT36536；两者都匹配 `novatek,NVT-ts-spi`，且 vendor 驱动共享 `nvt_*`
      把部署和 `/var` 拷成普通 ext4 root，移除其内核，换成本机内核模块/固件。
 - elish 尚无安装流程，kShimC 的 disk boot 目前不含 ELISH
   （`device_board_has_disk_boot()` 只含 TB322FC/TB323FU/TB710FU）。M4.2 临时验证路径：
-  rootfs 写入 USB（ext4；elish DTS 有 USB-C OTG/USB2，内核有 USB storage/ext4，
-  `dwc3-qcom` 为模块），用临时 initramfs 加载模块、挂载 rootfs 并 `switch_root`；
+  rootfs 写入 USB（ext4），用临时 initramfs 加载模块、挂载 rootfs 并 `switch_root`；
   正式安装流程留 M6。
 
-**M4.2 准备进度（2026-12-17）**
+**临时引导链路**
 
-- 已拉取并解包上游 OCI `ghcr.io/armada-os/armada:testing`（Armada
-  `20261216.a3e3e42`，arm64）；解包后 rootfs 约 14 GB。
-- 已叠加：
-  - `system_files/usr/libexec/armada/device-env` 和 `xiaomi-elish.conf`；
-  - 合并后 kernel 的 7.2.6 modules；
-  - `novatek_nt36523_k81a_fw02.bin` / `fw01.bin` 触摸固件。
-- 已生成 20 GB ext4 rootfs（label `elish-root`）：
-  `_build/elish-m4/rootfs/elish-rootfs.ext4`。
-- 已构建临时 initramfs：
-  - 加载 `phy-qcom-qusb2.ko`、`dwc3-qcom.ko`；
-  - 等待 USB ext4 rootfs，挂载后 `switch_root` 到 `/sbin/init`；
-  - 同时携带触摸固件与 a650 GPU 固件，避免早期 probe 失败；
-  - `_build/elish-m4/rootfs/initramfs-rootfs.cpio.gz`。
-- 已打 USB 测试 boot 镜像：
-  `_build/elish-m4/boot-rootfs-usb-test/boot-ktz-rootfs-usb-test.img`
-  （sha `29131c3f…`，247 项 offline PASS）。
+1. `fastboot boot` 自定义 boot 镜像 → kShimC 启动 Linux（`rdinit=/init`）；
+2. initramfs `/init`：加载 USB PHY/DWC3 模块 → 按 ext4 label 扫描 `/dev/sd*` →
+   挂载 `/newroot` → bind mount `/dev`、`/proc`、`/sys` → `chroot` → `exec /sbin/init`；
+3. rootfs 为上游 ArmadaOS OCI 解包后叠加本机内核模块、elish profile 与固件，
+   转成 20 GB ext4（label `elish-root`）写入 U 盘。
 
-**剩余验证**
+**关键修复（v1 → v14，共 14 轮迭代）**
 
-1. 用户将 `elish-rootfs.ext4` 写入 ≥20 GB 的 USB 盘（整盘写入，会清空该盘）；
-2. 插在 elish USB-C 口，`fastboot boot` 上面的 boot 镜像；
-3. 观察 `TOUCHTEST: rootfs:` 日志：找到 USB rootfs 后启动 systemd/桌面；若一直
-   `waiting for USB rootfs`，先排查 USB-C OTG host 供电/角色切换；
-4. 进入 Plasma 桌面后验证 libinput、横屏四角、10 点和手势，再决定校准矩阵。
+| 轮次 | 现象 | 根因 | 修复 |
+| --- | --- | --- | --- |
+| v1–v3 | `move /dev: No such file or directory`、`exec /sbin/init` 失败 | init 用 `MS_MOVE` 搬挂载点，initramfs 里没有对应目录；根切换顺序也不符合 `switch_root` | 改用 bind mount，先 `chdir` 再 `chroot`，并在 chroot 后逐路径 `stat` 自检 |
+| v4 | 一直 `waiting for USB rootfs` | `try_mount()` 成功返回 0 却被当成失败，第一次挂载失败即退出循环 | 判定改为 `== 0`，失败继续重试（90 s） |
+| v5–v8 | 有机会挂到内部 UFS 的 `sda1…sda32` | 内部存储同样暴露为 `/dev/sd*` | 改用 ext4 label `elish-root` 精确匹配目标盘，并加 USB/块设备精简诊断 |
+| v9–v12 | `usb devices=0`，U 盘不出现 | ① elish 的 `usb@a6f8800` 用旧绑定 `qcom,dwc3`，需 `dwc3-qcom-legacy.ko`（`dwc3-qcom.ko` 只匹配 `qcom,snps-dwc3`）；② HS PHY 是 `qcom,usb-snps-hs-7nm-phy`，需 `phy-qcom-snps-femto-v2.ko`（不是 `phy-qcom-qusb2.ko`） | initramfs 改加载这两个模块，DWC3 wrapper/core 成功绑定 |
+| v13 | `gpu hw init failed: -110`，无桌面 | GPU zap 固件加载失败：`mdt_loader` 用固件名最后 3 个字符推导分段名（`b00/b01/b02`），DTB 请求 `qcom/sm8250/xiaomi/elish/a650_zap.mbn`，必须配套同名 `.b00/.b01/.b02`；此前只有上游通用版且无分段 | 改用原厂 `a650_zap.mdt`→`.mbn` + `b00/b01/b02`，GMU/SQE 亦用原厂 |
+| v14 | `a650 SQE ucode is too old. Have version 93 need at least 95` | 内核要求 A650 SQE ucode ≥ 0x95（`a6xx_ucode_check_version`），原厂固件为 0x93 | 改用上游 linux-firmware 的 `a650_sqe.fw`（0x112） |
 
-**要做的事**
+**当前产物**
 
-1. 准备可启动的 Linux rootfs：优先 M6 的安装流程；在此之前可用临时 USB rootfs
-   （需先确认 elish USB-C host 模式）。
-2. 验证输入栈：
-   - `libinput list-devices` 把 `NVTCapacitiveTouchScreen` 识别为 touchscreen；
-   - `libinput debug-events` 四角、中心轨迹正确；
-   - udev 的 `ID_INPUT_TOUCHSCREEN` / `ID_PATH` 正常。
-3. 验证横屏桌面：Plasma/KWin 下点按、拖拽、双指滚动/缩放；确认
-   `ARMADA_PANEL_ORIENTATION=right` 已被 compositor 正确处理。
-4. 决定校准矩阵：
-   - 横屏下完全对齐 → `ARMADA_DESKTOP_TOUCHSCREEN_CALIBRATION` 保持为空；
-   - 出现 90° 旋转、轴交换或偏移 → 生成矩阵写入 `xiaomi-elish.conf`；
-   - 扩展 `tests/desktop-touchscreen-test.sh` 覆盖最终结论。
-5. 把 `device-env` 的 elish profile、测试和文档整理进正式分支。
+- boot 镜像：`_build/elish-m4/boot-rootfs-usb-test-v14/boot-ktz-rootfs-usb-test-v14.img`
+  （sha `2cb721cf…`，247 项 offline PASS，`default_index=1` / `Image-01` / 8 s 超时）；
+- rootfs 镜像：`_build/elish-m4/rootfs/elish-rootfs.ext4`（20 GB，label `elish-root`，
+  UUID `4ed0c231-7cf3-40ee-ab9c-6c0216dc50fd`），需整盘写入 ≥20 GB U 盘；
+- initramfs 源：`_build/elish-m4/rootfs/init-rootfs.c` + `build_rootfs_initrd.py`，
+  原厂/上游固件暂存于 `fw-stage/`（GPU）与 `fw-dsp/`（DSP）。
 
-**验收**
+**遗留问题（当前不影响桌面触摸）**
 
-- 横屏桌面触摸位置与手指一致，四角无偏移；
-- libinput 识别为 touchscreen，KWin/Plasma 点击、拖拽、双指滚动/缩放正常；
-- 校准矩阵有明确结论（空或具体值），并有测试覆盖。
+1. **remoteproc DSP 固件缺失**：`slpi/cdsp/adsp/venus` 的 DTB 路径是厂商签名固件
+   `qcom/sm8250/xiaomi/elish/*.mbn`，当前报 `request_firmware failed: -2` → 音频/传感器
+   不可用，归 M5；上游通用版已备在 `fw-dsp/`，需随下一次 rootfs 重建写入。
+2. **GPU SQE 版本**：v14 的修复待实机复测。
+3. **内核噪声**：`DSI PLL(0) lock failed`、`disp_cc_mdss_pclk*_clk_src: orphan reparent failed: -110`、
+   `pmic-spmi 0-0a/0-0b probe failed -5`、`qcom-rpmh-regulator ... smps1` 报错；目前显示与触摸
+   不受影响，待排查电源/时钟树与 PMIC 复位时序。
+4. **横屏桌面细节未系统化核对**：libinput 设备识别、横屏四角、10 指与手势、旋转映射仍需
+   逐项确认（当前仅确认桌面触摸可用）。
+5. **安装流程**：正式安装仍属 M6，USB rootfs 只是临时验证通道。
 
-**阻塞与风险**
+**M4.2 验收状态**
 
-- 目前没有可启动的桌面 rootfs；正在准备临时 USB 方案；
-- 需确认 elish USB-C OTG 能带 USB 盘（供电/角色切换）；
-- 上游 rootfs 与本 fork 的 elish profile/模块不同，需要叠加和筛选；
-- 正式安装流程仍属 M6。
+- [x] USB rootfs → systemd → Plasma 桌面
+- [x] 桌面触摸可用
+- [ ] libinput 识别为 touchscreen、四角坐标、多指手势系统化核对
+- [ ] `ARMADA_DESKTOP_TOUCHSCREEN_CALIBRATION` 结论（保持为空或写入矩阵）
 
 ### M4.3 手写笔（无硬件，待验证）
 

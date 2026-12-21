@@ -138,6 +138,20 @@ USB rootfs 引导链路已打通：USB-C OTG 枚举 U 盘 → 按 ext4 label `el
    逐项确认（当前仅确认桌面触摸可用）。
 5. **安装流程**：正式安装仍属 M6，USB rootfs 只是临时验证通道。
 
+**收束状态与未完成工作（2026-12-21）**
+
+| # | 未完成项 | 现状 | 归属 |
+| --- | --- | --- | --- |
+| 1 | v14 的 SQE ucode 修复复测 | 镜像已就绪（sha `2cb721cf…`），未回传实测结果 | M4.2 |
+| 2 | 桌面输入系统化核对 | 已确认桌面触摸可用；libinput 设备识别、横屏四角、10 指与手势、旋转映射未逐项核对 | M4.2 |
+| 3 | `ARMADA_DESKTOP_TOUCHSCREEN_CALIBRATION` 结论 | 未定（保持为空或写入矩阵） | M4.2 |
+| 4 | remoteproc DSP 固件（slpi/cdsp/adsp/venus） | DTB 要厂商签名路径 `qcom/sm8250/xiaomi/elish/*.mbn`，当前 `request_firmware failed: -2`；上游通用版已备在 `fw-dsp/`，需随 rootfs 重建写入 | M5（音频） |
+| 5 | 内核噪声 | `DSI PLL(0) lock failed`、`disp_cc_mdss_pclk*_clk_src: orphan reparent failed: -110`、`pmic-spmi 0-0a/0-0b probe failed -5`、`qcom-rpmh-regulator … smps1` | 后续 |
+| 6 | rootfs 正式化 | 当前 rootfs 是上游 OCI 解包 + 叠加的临时镜像（含 `/var/home/armada` 用户数据、Steam 等），需要一份干净 rootfs | M6 |
+| 7 | 正式安装流程 | elish 不在 kShimC disk boot 列表（`device_board_has_disk_boot()`），需补 installer 与磁盘引导 | M6 |
+| 8 | TB323FU 实机回归 | 无硬件，仅完成模块/DTB 离线验证 | 待硬件 |
+| 9 | M4.3 手写笔 | 无硬件 | 待硬件 |
+
 **M4.2 验收状态**
 
 - [x] USB rootfs → systemd → Plasma 桌面

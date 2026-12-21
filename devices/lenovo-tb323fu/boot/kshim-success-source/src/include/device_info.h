@@ -91,16 +91,32 @@ enum device_board {
     DEVICE_BOARD_ELISH,
 };
 
+/* The ARMADA_BOOT boot manifest carries the board id as a plain number, and
+ * the manifest producer registers the same id for every disk-boot model in
+ * system_files/usr/lib/armada/updates/models.py.  The enum values are that
+ * id, so they must never be reordered or renumbered: TB322FC 1, TB323FU 2,
+ * TB710FU 3, elish 4. */
+_Static_assert(DEVICE_BOARD_TB322FC == 1, "TB322FC board id must stay 1");
+_Static_assert(DEVICE_BOARD_TB323FU == 2, "TB323FU board id must stay 2");
+_Static_assert(DEVICE_BOARD_TB710FU == 3, "TB710FU board id must stay 3");
+_Static_assert(DEVICE_BOARD_ELISH == 4, "elish board id must stay 4");
+
 /*
  * Boards with the ARMADA_BOOT disk boot: the launcher loads the signed Linux
  * kernel, initramfs and board DTB from ARMADA_BOOT (board id = the enum value,
  * the same id the signed boot manifest carries).  Keep in sync with disk_boot
  * in system_files/usr/lib/armada/updates/models.py.
+ *
+ * elish (Mi Pad 5 Pro, SM8250/Kona) takes the same ARMADA_BOOT path as
+ * board id 4.  Its runtime DT identity is already proven (Kona-family
+ * compatible plus the "xiaomi elish" model text), so the disk boot only
+ * needs the board id and the on-disk directory name; the native UFS/SMMU
+ * profile is a separate, still unmeasured gate (see storage_settings_native.c).
  */
 static inline bool device_board_has_disk_boot(enum device_board board)
 {
     return board == DEVICE_BOARD_TB322FC || board == DEVICE_BOARD_TB323FU ||
-           board == DEVICE_BOARD_TB710FU;
+           board == DEVICE_BOARD_TB710FU || board == DEVICE_BOARD_ELISH;
 }
 
 enum device_soc {

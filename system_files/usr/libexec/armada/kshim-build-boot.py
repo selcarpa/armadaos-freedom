@@ -1,6 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Offline Gen4 TB322FC Linux first-boot packaging driver (Linux, stdlib only).
+"""Offline Linux first-boot packaging driver for TB322FC and elish
+(Linux, stdlib only).
+
+Two board profiles are supported and selected with --board:
+
+  * TB322FC (default) -- Lenovo TB322FC (Elden, SM8750).  This profile
+    reproduces the historic single-board behavior byte-for-byte: without
+    --board every check name, order and verdict is exactly as before.
+  * ELISH -- Xiaomi Pad 5 Pro (elish, SM8250), used by the M6 ARMADA_BOOT
+    disk installation form.
+
+Per-profile device-tree identification (required/forbidden root compatible
+strings) and the installed-layout BOOT-relative device-tree location are
+selected from the BOARD_PROFILES table below; nothing else in the pipeline
+depends on the board.
 
 Drives the external MBKP packer, the supplied UnpackTool, the supplied
 v4 boot repacker (repack_boot_v4.py), gzip and the official avbtool over one
@@ -139,17 +153,120 @@ ALLOWED_CHOSEN_PROPS = frozenset((
     "linux,initrd-end",
 ))
 
-# Gen4 Linux board identification: device_info.c requires this exact pairing.
-REQUIRED_COMPATIBLE = ("lenovo,elden", "qcom,sm8750")
-# Gen5 fingerprints that must never appear in the Gen4 diagnostic DTB.
-FORBIDDEN_COMPATIBLE = frozenset((
-    "lenovo,baldur",
-    "lenovo,tb323fu",
-    "qcom,sm8850",
-    "qcom,canoe",
-    "qcom,canoep",
-    "qcom,kaanapali",
-))
+# Board profiles.  Each profile carries the device-tree identification used
+# by device_info.c (the required root compatible pairing), the fingerprints
+# that must never appear in the selected device tree, and the BOOT-relative
+# location of the device tree inside the installed layout.
+#
+# TB322FC is the default profile and reproduces the historic values exactly.
+BOARD_PROFILES = {
+    "TB322FC": {
+        "name": "TB322FC",
+        # Gen4 Linux board identification: device_info.c requires this exact
+        # pairing.
+        "required_compatible": ("lenovo,elden", "qcom,sm8750"),
+        # Gen5 fingerprints that must never appear in the Gen4 diagnostic DTB.
+        "forbidden_compatible": frozenset((
+            "lenovo,baldur",
+            "lenovo,tb323fu",
+            "qcom,sm8850",
+            "qcom,canoe",
+            "qcom,canoep",
+            "qcom,kaanapali",
+        )),
+        # BOOT-relative location of the device tree, relative to fdtdir.
+        "installed_dtb_rel": "qcom/sm8750-lenovo-elden.dtb",
+        # Size of the stock boot image this board's BOOT partition holds.
+        "boot_size": BOOT_SIZE,
+        # Android boot header version and the matching header size.
+        "header_version": 4,
+        "header_size": 1584,
+        # The Gen4 stock boot carries no ramdisk, so the repacker may drop it
+        # and the header must report ramdisk_size 0.
+        "stock_ramdisk_size": 0,
+        # The repacker that understands this board's boot header format.
+        "repacker": "devices/lenovo-tb323fu/boot/star-chart-build/repack_boot_v4.py",
+        # The packer places a secondary Linux Image at a 2 MiB boundary whose
+        # residue matches the base image's text_offset, so the two text
+        # offsets must agree modulo 2 MiB.  The Gen4 base image and the
+        # mainline Image already agree, so no relocation is needed.
+        "relocate_text_offset": False,
+    },
+    "ELISH": {
+        "name": "ELISH",
+        # elish Linux device tree root compatible pairing.
+        "required_compatible": ("xiaomi,elish", "qcom,sm8250"),
+        # Fingerprints of every other supported board: a foreign device tree
+        # must never be packaged for this profile.
+        "forbidden_compatible": frozenset((
+            "lenovo,elden",
+            "qcom,sm8750",
+            "lenovo,baldur",
+            "lenovo,tb323fu",
+            "qcom,sm8850",
+            "qcom,canoe",
+            "qcom,canoep",
+            "qcom,kaanapali",
+        )),
+        # BOOT-relative location of the device tree, relative to fdtdir.
+        "installed_dtb_rel": "qcom/sm8250-xiaomi-elish-csot.dtb",
+        # The Xiaomi Pad 5 Pro BOOT partition is 128 MiB, not the 96 MiB of
+        # the Lenovo boards: its stock boot.img is exactly 134217728 bytes.
+        "boot_size": 128 * 1024 * 1024,
+        # Xiaomi's boot header is version 3 with a 1580-byte header (the
+        # Gen4 boards use version 4 with 1584 bytes).
+        "header_version": 3,
+        "header_size": 1580,
+        # The elish stock boot carries Android's ramdisk, and the v3 header
+        # has no explicit ramdisk offset: the repacker must preserve those
+        # bytes verbatim, so ramdisk_size is not expected to be 0.
+        "stock_ramdisk_size": None,
+        # The narrow v3 repacker: it replaces the kernel and keeps the
+        # original ramdisk inside the image.
+        "repacker": "devices/xiaomi-elish/boot/repack_boot_v3.py",
+        # elish's stock Android Image uses text_offset 0x80000 while the
+        # mainline vmlinuz uses 0x0.  kShimC boots the selected entry at
+        # linux_base+entry.offset and never consumes this header field, so
+        # relocate the metadata in the packed copy only; the source vmlinuz
+        # is never modified.
+        "relocate_text_offset": True,
+        # The elish GPT boot partition is 192 MiB while its stock image is
+        # 128 MiB.  The 192 MiB raw budget is NOT a measured loader limit: it
+        # is a conservative cap below the elish XBL memory-map reservation
+        # '0xA0000000, 0x10000000, "Kernel"' (256 MiB), and the ABL fallback
+        # PCD RamdiskEndAddress=0x05600000 is much smaller.  It is only used
+        # when --raw-profile xbl-evidence is given; the default stays the
+        # conservative 128 MiB policy, exactly like the v3 elish driver.
+        "evidence_raw_budget": 192 * 1024 * 1024,
+        "evidence_raw_profile": "elish-xbl-256m-evidence",
+        "evidence_raw_evidence": (
+            "Not a measured elish raw profile. The elish XBL image contains "
+            "the memory-map line '0xA0000000, 0x10000000, \"Kernel\", AddMem, "
+            "SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN' (256 MiB).  192 MiB "
+            "is used here only as a conservative cap below that reservation; "
+            "the ABL fallback PCD RamdiskEndAddress=0x05600000 still means a "
+            "device that fails QueryBootParams would be much smaller.  A "
+            "successful on-device raw trial is still required before treating "
+            "this as a hardware profile."),
+    },
+}
+BOARD_CHOICES = ("TB322FC", "ELISH")
+DEFAULT_BOARD = "TB322FC"
+
+
+def board_profile(board=None):
+    """Return the board profile dict for a board name (default: TB322FC)."""
+    name = DEFAULT_BOARD if board is None else board
+    try:
+        return BOARD_PROFILES[name]
+    except KeyError:
+        raise StageError("board", "unknown board: %r" % (name,))
+
+
+# Historic module-level names kept for callers that import this driver: they
+# always denote the default (TB322FC) profile.
+REQUIRED_COMPATIBLE = BOARD_PROFILES[DEFAULT_BOARD]["required_compatible"]
+FORBIDDEN_COMPATIBLE = BOARD_PROFILES[DEFAULT_BOARD]["forbidden_compatible"]
 
 STAGE = "init"
 CHECKS = []
@@ -183,7 +300,7 @@ def check(name, condition, detail=""):
         raise StageError(STAGE, name + ((": " + detail) if detail else ""))
 
 
-def select_raw_budget(stock_boot_sha256):
+def select_raw_budget(stock_boot_sha256, profile=None, raw_profile=None):
     """Return the raw-payload byte budget for a stock boot SHA256.
 
     Exact full-hash equality with the verified local .259 image selects the
@@ -191,7 +308,22 @@ def select_raw_budget(stock_boot_sha256):
     one-character mismatch, a label or a prefix) keeps the conservative
     128 MiB policy.  Returns a fresh JSON-serializable dict; no CLI override
     and no generalized registry.
+
+    raw_profile == "xbl-evidence" selects a board's evidence-only budget (the
+    elish 192 MiB cap).  It is never a measured loader limit and stays off
+    by default.
     """
+    if raw_profile == "xbl-evidence":
+        if profile is None or "evidence_raw_budget" not in profile:
+            raise StageError(
+                "budget",
+                "raw profile 'xbl-evidence' is not available for this board")
+        return {
+            "profile": profile["evidence_raw_profile"],
+            "max_raw_bytes": profile["evidence_raw_budget"],
+            "stock_boot_sha256": stock_boot_sha256,
+            "evidence": profile["evidence_raw_evidence"],
+        }
     if stock_boot_sha256 == STOCK_BOOT_SHA256:
         return {
             "profile": STOCK_PROFILE_KNOWN,
@@ -442,16 +574,37 @@ def fdtget_hex(dtb, node, prop, name):
     return out.decode("utf-8", "replace").strip()
 
 
-# Fixed BOOT-relative location of the Elden device tree, relative to fdtdir.
-INSTALLED_ELDEN_DT_REL = "qcom/sm8750-lenovo-elden.dtb"
+def check_dtb_compatible(compatible, profile, prefix="dtb:compatible"):
+    """Validate a root compatible list against a board profile.
+
+    prefix selects the check-name prefix ("dtb:compatible" for the source
+    device tree, "dtb:derived-compatible" for the derived one), so the check
+    names and their order are identical to the historic single-board
+    behavior.  The messages never name a board.
+    """
+    for required in profile["required_compatible"]:
+        check("%s-required:%s" % (prefix, required), required in compatible,
+              "compatible=%r" % compatible)
+    for forbidden in sorted(profile["forbidden_compatible"]):
+        check("%s-forbidden:%s" % (prefix, forbidden),
+              forbidden not in compatible, "compatible=%r" % compatible)
 
 
-def resolve_installed_inputs(installer_result_path, boot_dir):
+# Fixed BOOT-relative location of the Elden device tree, relative to fdtdir
+# (the default TB322FC profile; other boards use their own profile entry).
+INSTALLED_ELDEN_DT_REL = BOARD_PROFILES[DEFAULT_BOARD]["installed_dtb_rel"]
+
+
+def resolve_installed_inputs(installer_result_path, boot_dir, board=None):
     """Resolve the mounted-BOOT inputs and the selected BLS boot entry.
 
     Reads the installer-result JSON, validates the four BOOT-relative paths
-    (bls / image / initrd / fdtdir), the fixed Elden device tree and the
+    (bls / image / initrd / fdtdir), the board-specific device tree and the
     selected BLS entry, then returns (selected_inputs, bootargs, metadata).
+
+    board selects the device-tree profile (default: the default board); the
+    device tree is located at the profile's fixed BOOT-relative path under
+    fdtdir.
 
     selected_inputs holds absolute regular files only -- linux_image, initrd,
     dtb, installer_result and bls -- which the caller later checks and hashes
@@ -540,11 +693,12 @@ def resolve_installed_inputs(installer_result_path, boot_dir):
     check("installed:bls-file", os.path.isfile(bls_path), bls_path)
     check("installed:fdtdir-dir", os.path.isdir(fdtdir_path), fdtdir_path)
 
-    dtb_path = os.path.join(fdtdir_path, INSTALLED_ELDEN_DT_REL)
+    profile = board_profile(board)
+    dtb_path = os.path.join(fdtdir_path, profile["installed_dtb_rel"])
     dtb_real = os.path.realpath(dtb_path)
     check("installed:dtb-inside-boot",
           dtb_real == real_boot or dtb_real.startswith(real_boot + os.sep),
-          "Elden DT escapes the mounted BOOT: %s" % dtb_real)
+          "device tree escapes the mounted BOOT: %s" % dtb_real)
     check("installed:dtb-file", os.path.isfile(dtb_path), dtb_path)
 
     fields = {"linux": [], "initrd": [], "fdtdir": [], "options": []}
@@ -629,9 +783,18 @@ def main():
     global OUT, WORK, LOGS, TMP, ENV
 
     parser = argparse.ArgumentParser(
-        description="Offline Gen4 TB322FC Linux first-boot packaging driver")
+        description="Offline Linux first-boot packaging driver for the "
+                    "board profiles TB322FC (v4 boot header) and ELISH "
+                    "(v3 boot header)")
     parser.add_argument("--layout", choices=("maintenance", "installed"),
                         default="maintenance")
+    parser.add_argument("--raw-profile", choices=("xbl-evidence",),
+                        default=None,
+                        help="evidence-only raw budget profile (默认关闭："
+                             "保守 128 MiB)")
+    parser.add_argument("--board", choices=BOARD_CHOICES, default=DEFAULT_BOARD,
+                        help="board profile: %s (default: %s)"
+                             % (", ".join(BOARD_CHOICES), DEFAULT_BOARD))
     parser.add_argument("--stock-boot", required=True)
     parser.add_argument("--linux-image")
     parser.add_argument("--dtb")
@@ -639,7 +802,9 @@ def main():
     parser.add_argument("--runtime", required=True)
     parser.add_argument("--packer", required=True)
     parser.add_argument("--unpacker", required=True)
-    parser.add_argument("--repacker", required=True)
+    parser.add_argument("--repacker",
+                        help="boot repacker (默认按 --board 选：TB322FC 用 v4，"
+                             "ELISH 用 v3)")
     parser.add_argument("--avbtool", required=True)
     parser.add_argument("--bootargs")
     parser.add_argument("--installer-result")
@@ -694,12 +859,26 @@ def main():
 
     # Resolve every common input and tool to an absolute path BEFORE any cwd
     # change.
+    # The repacker is board specific: the Gen4 boards use the v4 repacker and
+    # the elish v3 header needs the narrow v3 one.  --repacker still overrides
+    # it, so the historic explicit invocation keeps working unchanged.
+    repacker = args.repacker
+    if repacker is None:
+        repacker = board_profile(args.board)["repacker"]
+        if not os.path.isabs(repacker):
+            # The profile paths are repository relative; this driver lives in
+            # system_files/usr/libexec/armada/.
+            repo_root = os.path.abspath(os.path.join(
+                os.path.dirname(os.path.abspath(__file__)),
+                "..", "..", "..", ".."))
+            repacker = os.path.join(repo_root, repacker)
+
     inputs = {
         "stock_boot": os.path.abspath(args.stock_boot),
         "runtime": os.path.abspath(args.runtime),
         "packer": os.path.abspath(args.packer),
         "unpacker": os.path.abspath(args.unpacker),
-        "repacker": os.path.abspath(args.repacker),
+        "repacker": os.path.abspath(repacker),
         "avbtool": os.path.abspath(args.avbtool),
     }
     OUT = os.path.abspath(args.out)
@@ -707,7 +886,8 @@ def main():
     try:
         if layout == "installed":
             selected_inputs, bootargs, installed_metadata = \
-                resolve_installed_inputs(args.installer_result, args.boot_dir)
+                resolve_installed_inputs(args.installer_result, args.boot_dir,
+                                         args.board)
             inputs.update(selected_inputs)
         else:
             inputs["linux_image"] = os.path.abspath(args.linux_image)
@@ -716,7 +896,8 @@ def main():
             bootargs = args.bootargs
             installed_metadata = None
         return run_driver(inputs, args.source_label, bootargs, default_entry,
-                          layout=layout, installed_metadata=installed_metadata)
+                          layout=layout, installed_metadata=installed_metadata,
+                          board=args.board, raw_profile=args.raw_profile)
     except StageError as error:
         stage, message = error.stage, error.message
     except Exception as error:  # unexpected failure still leaves evidence
@@ -789,7 +970,7 @@ def prepare_environment(inputs):
 
 
 def build_dtb(inputs, bootargs, boot_stage="maintenance", root_medium=None,
-              initrd_index=3, tag="", transaction_uuid=None):
+              initrd_index=3, tag="", transaction_uuid=None, board=None):
     """Copy the supplied DTB into WORK and set only the allowlisted /chosen
     properties. Returns (derived_path, derived_bytes, changed, dts_paths).
 
@@ -798,8 +979,15 @@ def build_dtb(inputs, bootargs, boot_stage="maintenance", root_medium=None,
     non-empty tag gives the derived/source DTS files and every command log a
     distinct name so two installed device trees never overwrite each other's
     evidence.
+
+    board selects the device-tree profile (default: the default board) that
+    defines the required and forbidden root compatible strings.  Without a
+    board argument the required/forbidden sets, the check names and their
+    order are exactly the historic ones.
     """
     set_stage("dtb")
+
+    profile = board_profile(board)
 
     transaction_bytes = None
     if transaction_uuid is not None:
@@ -829,12 +1017,7 @@ def build_dtb(inputs, bootargs, boot_stage="maintenance", root_medium=None,
 
     compatible = fdtget_strings(inputs["dtb"], "/", "compatible",
                                 tagged("fdtget-compat-src"))
-    for required in REQUIRED_COMPATIBLE:
-        check("dtb:compatible-required:%s" % required, required in compatible,
-              "compatible=%r" % compatible)
-    for forbidden in sorted(FORBIDDEN_COMPATIBLE):
-        check("dtb:compatible-forbidden:%s" % forbidden,
-              forbidden not in compatible, "compatible=%r" % compatible)
+    check_dtb_compatible(compatible, profile)
 
     derived = os.path.join(WORK, tagged("derived.dtb"))
     with open(derived, "wb") as handle:
@@ -904,12 +1087,7 @@ def build_dtb(inputs, bootargs, boot_stage="maintenance", root_medium=None,
           "totalsize mismatch")
     d_compat = fdtget_strings(derived, "/", "compatible",
                               tagged("fdtget-compat-derived"))
-    for required in REQUIRED_COMPATIBLE:
-        check("dtb:derived-compatible-required:%s" % required,
-              required in d_compat, "compatible=%r" % d_compat)
-    for forbidden in sorted(FORBIDDEN_COMPATIBLE):
-        check("dtb:derived-compatible-forbidden:%s" % forbidden,
-              forbidden not in d_compat, "compatible=%r" % d_compat)
+    check_dtb_compatible(d_compat, profile, "dtb:derived-compatible")
 
     got_bootargs = fdtget_string(
         derived, "/chosen", "bootargs", tagged("fdtget-bootargs"))
@@ -1070,7 +1248,8 @@ def write_pack_config(config_path, inputs, stock_path, padded_path, derived_path
 
 
 def run_driver(inputs, source_label, bootargs, default_entry=None,
-               layout="maintenance", installed_metadata=None):
+               layout="maintenance", installed_metadata=None, board=None,
+               raw_profile=None):
     # Layout profile: manifest entry table, default choices and the profile
     # indices used throughout the pipeline.  The owner entry is always Image-01;
     # only the DTB/Blob/Shim indices and the alias/diagnostic slots differ.
@@ -1087,6 +1266,8 @@ def run_driver(inputs, source_label, bootargs, default_entry=None,
     if default_entry is None:
         default_entry = "internal" if layout == "installed" else DEFAULT_ENTRY
     default_label, default_index = choice_map[default_entry]
+    profile = board_profile(board)
+    boot_size = profile["boot_size"]
     prepare_environment(inputs)
 
     for name in ("fdtput", "fdtget", "dtc", "gzip"):
@@ -1097,15 +1278,22 @@ def run_driver(inputs, source_label, bootargs, default_entry=None,
     linux_image = read_bytes(inputs["linux_image"], "linux image")
     runtime = read_bytes(inputs["runtime"], "runtime shim")
 
-    check("stock_boot:size", len(stock_boot) == BOOT_SIZE,
-          "len=%d expected=%d" % (len(stock_boot), BOOT_SIZE))
+    check("stock_boot:size", len(stock_boot) == boot_size,
+          "len=%d expected=%d" % (len(stock_boot), boot_size))
     boot = parse_boot_header(stock_boot)
     check("stock_boot:magic", boot["magic"] == BOOT_MAGIC, repr(boot["magic"]))
-    check("stock_boot:version", boot["version"] == 4, "version=%d" % boot["version"])
-    check("stock_boot:header_size", boot["header_size"] == 1584,
+    check("stock_boot:version", boot["version"] == profile["header_version"],
+          "version=%d" % boot["version"])
+    check("stock_boot:header_size", boot["header_size"] == profile["header_size"],
           "header_size=%d" % boot["header_size"])
-    check("stock_boot:ramdisk_size", boot["ramdisk_size"] == 0,
-          "ramdisk_size=%d" % boot["ramdisk_size"])
+    if profile["stock_ramdisk_size"] is None:
+        # This board's stock boot carries a ramdisk that the repacker has to
+        # preserve verbatim, so any size is acceptable here.
+        check("stock_boot:ramdisk_size", boot["ramdisk_size"] > 0,
+              "ramdisk_size=%d" % boot["ramdisk_size"])
+    else:
+        check("stock_boot:ramdisk_size", boot["ramdisk_size"] == profile["stock_ramdisk_size"],
+              "ramdisk_size=%d" % boot["ramdisk_size"])
     check("stock_boot:signature_size", boot["signature_size"] == 0,
           "signature_size=%d" % boot["signature_size"])
     kernel_size = boot["kernel_size"]
@@ -1126,7 +1314,16 @@ def run_driver(inputs, source_label, bootargs, default_entry=None,
 
     linux_info = parse_arm64(linux_image, "linux_image")
     target = max(len(linux_image), linux_info["image_size"])
-    padded = linux_image + b"\x00" * (target - len(linux_image))
+    if profile["relocate_text_offset"]:
+        relocated = bytearray(linux_image + b"\x00" * (target - len(linux_image)))
+        struct.pack_into("<Q", relocated, 8, stock_info["text_offset"])
+        padded = bytes(relocated)
+        check("linux:relocated-text-offset",
+              le64(padded, 8) == stock_info["text_offset"],
+              "text_offset=%#x expected=%#x"
+              % (le64(padded, 8), stock_info["text_offset"]))
+    else:
+        padded = linux_image + b"\x00" * (target - len(linux_image))
     check("linux:padded", len(padded) == target, "len=%d" % len(padded))
     linux_reserved = align_up(len(padded), 4096)
     bss_pad = linux_reserved - len(padded)
@@ -1137,7 +1334,8 @@ def run_driver(inputs, source_label, bootargs, default_entry=None,
     source_digests = {key: sha256_file(path) for key, path in inputs.items()}
     source_sizes = {key: os.path.getsize(path) for key, path in inputs.items()}
 
-    raw_budget = select_raw_budget(source_digests["stock_boot"])
+    raw_budget = select_raw_budget(source_digests["stock_boot"],
+                                   profile, raw_profile)
 
     stock_path = os.path.join(WORK, "StockImage")
     with open(stock_path, "wb") as handle:
@@ -1159,15 +1357,16 @@ def run_driver(inputs, source_label, bootargs, default_entry=None,
         # Blob.
         derived_path, derived_bytes, dtb_changed, dts_paths = build_dtb(
             inputs, bootargs, boot_stage="os", root_medium="internal",
-            initrd_index=blob_index, tag="internal")
+            initrd_index=blob_index, tag="internal", board=board)
         diagnostic_bootargs = bootargs + " rd.break=pre-mount"
         (diagnostic_path, diagnostic_bytes, diagnostic_changed,
          diagnostic_dts) = build_dtb(
             inputs, diagnostic_bootargs, boot_stage="maintenance",
-            root_medium="internal", initrd_index=blob_index, tag="diagnostic")
+            root_medium="internal", initrd_index=blob_index, tag="diagnostic",
+            board=board)
     else:
         derived_path, derived_bytes, dtb_changed, dts_paths = build_dtb(
-            inputs, bootargs)
+            inputs, bootargs, board=board)
         diagnostic_path = None
         diagnostic_bootargs = None
         diagnostic_bytes = None
@@ -1318,8 +1517,16 @@ def run_driver(inputs, source_label, bootargs, default_entry=None,
     linux_payload = payload(raw, linux)
     check("linux:payload==padded", linux_payload == padded,
           "linux payload differs from padded Image")
-    check("linux:prefix==source", linux_payload[:len(linux_image)] == linux_image,
-          "linux payload prefix differs from --linux-image")
+    if profile["relocate_text_offset"]:
+        # Only the text_offset metadata field (bytes 8..16) was rewritten in
+        # the packed copy; every other byte must still equal the source.
+        check("linux:prefix==source",
+              linux_payload[:8] == linux_image[:8] and
+              linux_payload[16:len(linux_image)] == linux_image[16:],
+              "linux payload differs from --linux-image outside text_offset")
+    else:
+        check("linux:prefix==source", linux_payload[:len(linux_image)] == linux_image,
+              "linux payload prefix differs from --linux-image")
     check("linux:zero-pad",
           linux_payload[len(linux_image):] == b"\x00" * (len(padded) - len(linux_image)),
           "non-zero Linux tail padding")
@@ -1570,13 +1777,18 @@ def run_driver(inputs, source_label, bootargs, default_entry=None,
     set_stage("assert-boot")
     final = read_bytes(final_boot, "boot.img")
     final_boot_header = parse_boot_header(final)
-    check("boot:size", len(final) == BOOT_SIZE,
-          "len=%d expected=%d" % (len(final), BOOT_SIZE))
+    check("boot:size", len(final) == boot_size,
+          "len=%d expected=%d" % (len(final), boot_size))
     check("boot:magic", final[0:8] == BOOT_MAGIC, repr(final[0:8]))
-    check("boot:version", final_boot_header["version"] == 4,
+    check("boot:version", final_boot_header["version"] == profile["header_version"],
           "version=%d" % final_boot_header["version"])
-    check("boot:ramdisk_size", final_boot_header["ramdisk_size"] == 0,
-          "ramdisk_size=%d" % final_boot_header["ramdisk_size"])
+    if profile["stock_ramdisk_size"] is None:
+        # The ramdisk is preserved verbatim, so it must still be there.
+        check("boot:ramdisk_size", final_boot_header["ramdisk_size"] > 0,
+              "ramdisk_size=%d" % final_boot_header["ramdisk_size"])
+    else:
+        check("boot:ramdisk_size", final_boot_header["ramdisk_size"] == 0,
+              "ramdisk_size=%d" % final_boot_header["ramdisk_size"])
     check("boot:signature_size", final_boot_header["signature_size"] == 0,
           "signature_size=%d" % final_boot_header["signature_size"])
     check("boot:header-prefix", final[0:8] == stock_boot[0:8],
@@ -1599,15 +1811,36 @@ def run_driver(inputs, source_label, bootargs, default_entry=None,
     check("avb:footer-magic", avb_magic == AVB_MAGIC, repr(avb_magic))
     check("avb:footer-major", avb_major == 1, "%d" % avb_major)
     expected_ois = 4096 + align_up(len(gz_bytes), 4096)
+    preserved_ramdisk = 0
+    if profile["stock_ramdisk_size"] is None:
+        # The stock ramdisk is preserved verbatim after the new kernel, so the
+        # original image size covers the kernel and that ramdisk.
+        preserved_ramdisk = boot["ramdisk_size"]
+        expected_ois = align_up(
+            4096 + align_up(len(gz_bytes), 4096) + preserved_ramdisk, 4096)
     check("avb:original_image_size", ois == expected_ois,
           "ois=%d expected=%d" % (ois, expected_ois))
     check("avb:vbmeta-bounds",
           vbs > 0 and vbo >= ois and vbo + vbs <= len(final) - 64,
           "vbo=%d vbs=%d" % (vbo, vbs))
-    check("boot:kernel-padding",
-          final[4096 + final_kernel_size:ois]
-          == b"\x00" * (ois - 4096 - final_kernel_size),
-          "non-zero kernel padding")
+    if profile["stock_ramdisk_size"] is None:
+        # The region after the new kernel holds the preserved stock ramdisk,
+        # not zero padding.
+        final_ram_off = 4096 + align_up(final_kernel_size, 4096)
+        preserved = final[final_ram_off:final_ram_off + preserved_ramdisk]
+        check("boot:ramdisk-preserved", preserved == stock_boot[
+            4096 + align_up(boot["kernel_size"], 4096):
+            4096 + align_up(boot["kernel_size"], 4096) + preserved_ramdisk],
+            "preserved ramdisk differs from the stock image")
+        check("boot:ramdisk-tail-padding",
+              final[final_ram_off + preserved_ramdisk:ois]
+              == b"\x00" * (ois - final_ram_off - preserved_ramdisk),
+              "non-zero ramdisk padding")
+    else:
+        check("boot:kernel-padding",
+              final[4096 + final_kernel_size:ois]
+              == b"\x00" * (ois - 4096 - final_kernel_size),
+              "non-zero kernel padding")
 
     _sf = struct.unpack(">4sIIQQQ28s", stock_boot[-64:])
     stock_orig_size, stock_vbo, stock_vbs = _sf[3], _sf[4], _sf[5]
@@ -1697,6 +1930,7 @@ def run_driver(inputs, source_label, bootargs, default_entry=None,
         "hardware_tested": False,
         "source_label": source_label,
         "layout_mode": layout,
+        "board": board_profile(board)["name"],
         "bootargs": bootargs,
         "inputs": {
             key: {"path": inputs[key], "length": source_sizes[key],

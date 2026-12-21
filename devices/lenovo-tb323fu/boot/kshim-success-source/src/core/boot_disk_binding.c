@@ -170,7 +170,11 @@ static int kshim_signed_token_prefix_eq(const char *tok, size_t len,
     return tok[plen] == '=';
 }
 
-static int kshim_token_board2_diag_filtered(const char *tok, size_t len)
+/* The diagnostic entry continues with verbose startup arguments, so the
+ * signed arguments that would silence it (quiet, loglevel=*, rd.break*) are
+ * dropped.  This is the behaviour the TB323FU diagnostic entry has always
+ * had; elish uses the same diagnostic entry shape. */
+static int kshim_token_diag_filtered(const char *tok, size_t len)
 {
     kshim_signed_token_unquote(&tok, &len);
     if (kshim_signed_token_is(tok, len, "quiet"))
@@ -267,7 +271,8 @@ int kshim_disk_bootargs(char out[2048], const char *signed_args,
             break;
         len = end - start;
 
-        if (board == 2 && entry->diagnostic && kshim_token_board2_diag_filtered(
+        if ((board == 2 || board == 4) && entry->diagnostic &&
+            kshim_token_diag_filtered(
                 signed_args + start, len))
             continue;
 
@@ -296,8 +301,9 @@ int kshim_disk_bootargs(char out[2048], const char *signed_args,
         }
         if (kshim_append_cstr(out, 2048, &used, "rd.break=pre-mount") != 0)
             return -1;
-    } else if (board == 2 && entry->diagnostic) {
-        /* TB323FU */
+    } else if ((board == 2 || board == 4) && entry->diagnostic) {
+        /* TB323FU and elish: the diagnostic continues with verbose startup
+         * arguments instead of stopping at a pre-mount shell. */
         if (any) {
             if (kshim_append_cstr(out, 2048, &used, " ") != 0)
                 return -1;

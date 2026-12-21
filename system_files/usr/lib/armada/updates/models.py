@@ -12,8 +12,27 @@ the older embedded layout, whose updates rebuild both raw Android Boot images
 (``mirrored_boot``).  TB710FU (board 3) only has the ARMADA_BOOT path: its
 installer keeps the AOSP-preserved chain and writes boot_a/boot_b once, at
 install or boot maintenance, so the raw-Boot A/B writer must never see it.
-Like TB322FC it never uses a GBL envelope.  Nothing here is registered at
-runtime and no dependency outside the standard library is used.
+Like TB322FC it never uses a GBL envelope.
+
+ELISH (board 4) is the fourth registered board: the Xiaomi Pad 5 Pro on
+SM8250.  It has the same backend selection as TB710FU — ARMADA_BOOT only.
+Its installer keeps Android running side by side on the device and provisions
+separate BOOT and ROOT partitions, so a Linux update is a switch of a signed
+Linux boot generation on ``ARMADA_BOOT`` rather than a rewrite of the raw
+Android Boot images (``mirrored_boot`` is off and the raw-Boot A/B writer must
+never see it).  Its bootloader is the Xiaomi ABL, not a GBL implementation, so
+it needs no GBL envelope.
+
+``WITHOUT_EDL_CHANNEL_MODELS`` is the one hand-maintained set here: it names
+the registered boards that have no EDL 9008 flashing channel at all.  Those
+boards are deliberately absent from the EDL device registry
+(``build_files/edl-devices.json``), which lists the boards the EDL raw package
+can flash; elish reaches its installer and its rescue path through fastboot
+and the USB root instead of 9008.  Every other registered board ships in that
+package.
+
+Nothing here is registered at runtime and no dependency outside the standard
+library is used.
 """
 
 from dataclasses import dataclass
@@ -67,7 +86,20 @@ MODELS = MappingProxyType({
         gbl_envelope=False,
         disk_boot=True,
     ),
+    "ELISH": ModelCapabilities(
+        compatible=(b"xiaomi,elish",),
+        soc_compatible=(b"qcom,sm8250",),
+        board_id=4,
+        offline_upgrade=True,
+        mirrored_boot=False,
+        gbl_envelope=False,
+        disk_boot=True,
+    ),
 })
+
+# Registered boards with no EDL 9008 flashing channel.  They never appear in
+# the EDL device registry, so the EDL raw package does not carry them.
+WITHOUT_EDL_CHANNEL_MODELS = frozenset({"ELISH"})
 
 # Every shipped contract model: install is allowed, nothing else is implied.
 AUTHORIZED_MODELS = frozenset(MODELS)

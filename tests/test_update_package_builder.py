@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "system_files/usr/lib/armada"))
 
 from updates import package_contract
+from updates.models import WITHOUT_EDL_CHANNEL_MODELS
 from updates.package_contract import (
     AUTHORIZED_MODELS, OFFLINE_UPGRADE_MODELS, PackageError, require_operation,
     validate_package,
@@ -332,7 +333,15 @@ class UpdatePackageBuilderTests(unittest.TestCase):
 
     def test_configured_custom_model_is_an_install_only_descriptor(self):
         registered = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))["profiles"]
-        self.assertEqual(set(registered), set(AUTHORIZED_MODELS))
+        # The EDL device registry lists the boards the EDL 9008 raw package
+        # can flash.  Every one of them is a shipped contract model, and the
+        # registered board the package deliberately does not carry is the one
+        # with no EDL channel at all.
+        self.assertLessEqual(set(registered), set(AUTHORIZED_MODELS))
+        self.assertEqual(
+            set(AUTHORIZED_MODELS) - set(registered),
+            set(WITHOUT_EDL_CHANNEL_MODELS),
+        )
         self.assertNotIn(CUSTOM_MODEL, registered)
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
@@ -554,7 +563,11 @@ class UpdatePackageBuilderTests(unittest.TestCase):
         # Without an explicit upgrade request the universal package built
         # from the full devices config stays install-only.
         models = tuple(json.loads(CONFIG_PATH.read_text(encoding="utf-8"))["profiles"])
-        self.assertEqual(set(models), set(AUTHORIZED_MODELS))
+        self.assertLessEqual(set(models), set(AUTHORIZED_MODELS))
+        self.assertEqual(
+            set(AUTHORIZED_MODELS) - set(models),
+            set(WITHOUT_EDL_CHANNEL_MODELS),
+        )
 
         def offline_capable(bundle, docs, members):
             bundle["offlineUpgrade"] = True
@@ -570,11 +583,16 @@ class UpdatePackageBuilderTests(unittest.TestCase):
             self.assertEqual(validate_package(desc), desc)
 
     def test_full_configuration_descriptor_declares_install_and_upgrade(self):
-        # The universal package is the single release artifact: every
-        # registered model installs and every registered model upgrades.
+        # The universal package is the single release artifact: every model
+        # the EDL device registry lists installs and upgrades.  The registered
+        # board with no EDL channel is not part of that registry.
         models = tuple(json.loads(CONFIG_PATH.read_text(encoding="utf-8"))["profiles"])
-        self.assertEqual(set(models), set(AUTHORIZED_MODELS))
-        self.assertEqual(set(models), set(OFFLINE_UPGRADE_MODELS))
+        self.assertLessEqual(set(models), set(AUTHORIZED_MODELS))
+        self.assertLessEqual(set(models), set(OFFLINE_UPGRADE_MODELS))
+        self.assertEqual(
+            set(AUTHORIZED_MODELS) - set(models),
+            set(WITHOUT_EDL_CHANNEL_MODELS),
+        )
 
         def offline_capable(bundle, docs, members):
             bundle["offlineUpgrade"] = True

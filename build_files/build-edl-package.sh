@@ -20,7 +20,7 @@ readonly GUID_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[
 # passed to the descriptor builder as an explicit install model. Keep this
 # list in sync with the capability table in
 # system_files/usr/lib/armada/updates/models.py (AUTHORIZED_MODELS).
-readonly AUTHORIZED_MODELS="TB322FC TB323FU TB710FU"
+readonly AUTHORIZED_MODELS="TB322FC TB323FU TB710FU ELISH"
 # Models whose installed systems have the physical dual-slot backend the
 # offline upgrade drives. The descriptor carries one package-level operations
 # list: upgrade is advertised when at least one selected model is in this set
@@ -28,11 +28,11 @@ readonly AUTHORIZED_MODELS="TB322FC TB323FU TB710FU"
 # currently has the backend; a selected custom model still installs, but makes
 # the whole package install-only. Keep this list in sync with the
 # offline_upgrade flags in models.py (OFFLINE_UPGRADE_MODELS).
-readonly OFFLINE_UPGRADE_MODELS="TB322FC TB323FU TB710FU"
+readonly OFFLINE_UPGRADE_MODELS="TB322FC TB323FU TB710FU ELISH"
 # Models that update only through ARMADA_BOOT (disk_boot without mirrored_boot in models.py): any bundle that
 # carries them, install-only included, needs the signed disk boot (ARMADA_BOOT_FILES=1); without it the
 # installed system could never take an update.
-readonly ARMADA_BOOT_ONLY_MODELS="TB710FU"
+readonly ARMADA_BOOT_ONLY_MODELS="TB710FU ELISH"
 
 die() {
     printf 'error: %s\n' "$*" >&2

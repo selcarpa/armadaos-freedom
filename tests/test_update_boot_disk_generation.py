@@ -1,4 +1,4 @@
-"""Signed ARMADA_BOOT generations for every disk-boot board, TB710FU (board 3) included.
+"""Signed ARMADA_BOOT generations for every disk-boot board, TB710FU (board 3) and ELISH (board 4) included.
 
 The manifest comes from the real build script (build_files/boot-disk-manifest.py) and is signed with a throwaway
 P-256 key, so staging and verification run against the same 160-byte record a release ships. A wrong board, a wrong
@@ -88,7 +88,8 @@ class BootDiskGenerationBoardTests(unittest.TestCase):
 
     def test_board_ids_follow_the_capability_table(self):
         self.assertEqual(
-            dict(boot_disk_generation._MODEL_BOARD), {"TB322FC": 1, "TB323FU": 2, "TB710FU": 3})
+            dict(boot_disk_generation._MODEL_BOARD),
+            {"TB322FC": 1, "TB323FU": 2, "TB710FU": 3, "ELISH": 4})
         self.assertEqual(set(boot_disk_generation._MODEL_BOARD), set(models.DISK_BOOT_MODELS))
 
     def test_every_disk_boot_model_stages_and_verifies_its_own_board(self):

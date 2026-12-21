@@ -771,6 +771,70 @@ static void test_tb710fu_root_gating_and_conflicts(void)
     assert(info.board == DEVICE_BOARD_UNKNOWN);
 }
 
+/* ---- elish (SM8250) identities ------------------------------------------ */
+
+/* The Xiaomi ABL runtime DT has no "xiaomi,elish" root entry: it advertises
+ * the Kona MTP reference board ("qcom,kona-mtp") and puts the codename in
+ * the model text ("Qualcomm Technologies, Inc. xiaomi elish").  Both signals
+ * are required, so another Kona board stays UNKNOWN. */
+static void test_elish_runtime_identity(void)
+{
+    static const char *const kona_mtp[] = { "qcom,kona-mtp" };
+    static const char *const kona[] = { "qcom,kona" };
+    static const char *const sm8250[] = { "qcom,sm8250" };
+    struct device_info info;
+    void *f;
+
+    f = new_tree();
+    set_compat(f, kona_mtp, 1);
+    set_model(f, "Qualcomm Technologies, Inc. xiaomi elish");
+    run(f, &info);
+    assert(info.board == DEVICE_BOARD_ELISH);
+    assert(info.soc == DEVICE_SOC_SM8250);
+    assert(info.model_known);
+    assert(strstr(info.model, "xiaomi elish") != NULL);
+
+    /* The bare SoC name is accepted the same way. */
+    f = new_tree();
+    set_compat(f, sm8250, 1);
+    set_model(f, "Xiaomi Mi Pad 5 Pro elish");
+    run(f, &info);
+    assert(info.board == DEVICE_BOARD_ELISH);
+    assert(info.soc == DEVICE_SOC_SM8250);
+
+    /* A Kona board without the codename stays UNKNOWN. */
+    f = new_tree();
+    set_compat(f, kona_mtp, 1);
+    set_model(f, "Qualcomm Technologies, Inc. msm8998 qcom,kona-mtp");
+    run(f, &info);
+    assert(info.board == DEVICE_BOARD_UNKNOWN);
+    assert(info.soc == DEVICE_SOC_SM8250);
+
+    /* The codename alone never names a board. */
+    f = new_tree();
+    set_compat(f, kona, 1);
+    run(f, &info);
+    assert(info.board == DEVICE_BOARD_UNKNOWN);
+    assert(info.soc == DEVICE_SOC_SM8250);
+}
+
+/* The ARMADA_BOOT disk boot gate: elish joins TB322FC, TB323FU and TB710FU
+ * as a disk-boot board (board id 4). */
+static void test_disk_boot_boards(void)
+{
+    assert(device_board_has_disk_boot(DEVICE_BOARD_ELISH));
+    assert(device_board_has_disk_boot(DEVICE_BOARD_TB322FC));
+    assert(device_board_has_disk_boot(DEVICE_BOARD_TB323FU));
+    assert(device_board_has_disk_boot(DEVICE_BOARD_TB710FU));
+    assert(!device_board_has_disk_boot(DEVICE_BOARD_UNKNOWN));
+
+    /* The manifest board id is the enum value; it must never drift. */
+    assert((uint32_t)DEVICE_BOARD_ELISH == 4u);
+    assert((uint32_t)DEVICE_BOARD_TB322FC == 1u);
+    assert((uint32_t)DEVICE_BOARD_TB323FU == 2u);
+    assert((uint32_t)DEVICE_BOARD_TB710FU == 3u);
+}
+
 /* ---- stock Gen5 TB323FU active-panel fingerprint ------------------------- */
 
 /* Measured DTB12+DTBO47 shape: an exact root "qcom,canoep" with no
@@ -1448,6 +1512,8 @@ int main(int argc, char **argv)
     test_tb710fu_stock_panel();
     test_tb710fu_stock_panel_wrong_panel();
     test_tb710fu_root_gating_and_conflicts();
+    test_elish_runtime_identity();
+    test_disk_boot_boards();
     test_gen5_stock_panel_exact();
     test_gen5_stock_panel_wrong_panel();
     test_gen5_stock_panel_bad_reference();

@@ -1,5 +1,6 @@
 /* boot_disk_manifest.c */
 #include "boot_disk_manifest.h"
+#include "device_info.h"
 
 #include <string.h>
 
@@ -20,6 +21,15 @@
 #define KSHIM_MAX_KERNEL (128ull * 1024ull * 1024ull)
 #define KSHIM_MAX_INITRD (128ull * 1024ull * 1024ull)
 #define KSHIM_MAX_DTB    (256ull * 1024ull)
+
+/* The ARMADA_BOOT board ids.  They are the enum values of enum device_board
+ * (asserted in device_info.h) and the board_id the manifest producer
+ * registers per disk-boot model in
+ * system_files/usr/lib/armada/updates/models.py. */
+#define KSHIM_BOARD_TB322FC 1u
+#define KSHIM_BOARD_TB323FU 2u
+#define KSHIM_BOARD_TB710FU 3u
+#define KSHIM_BOARD_ELISH   4u
 
 static uint32_t kshim_le32(const uint8_t *p)
 {
@@ -57,8 +67,12 @@ int kshim_disk_manifest_verify(const uint8_t data[160],
         return 1;
     }
 
-    /* ARMADA_BOOT boards: TB322FC 1, TB323FU 2, TB710FU 3 (device_board_has_disk_boot). */
-    if (expected_board != 1u && expected_board != 2u && expected_board != 3u) {
+    /* ARMADA_BOOT boards: TB322FC 1, TB323FU 2, TB710FU 3, elish 4
+     * (device_board_has_disk_boot). */
+    if (expected_board != KSHIM_BOARD_TB322FC &&
+        expected_board != KSHIM_BOARD_TB323FU &&
+        expected_board != KSHIM_BOARD_TB710FU &&
+        expected_board != KSHIM_BOARD_ELISH) {
         return 2;
     }
 

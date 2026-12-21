@@ -522,3 +522,69 @@ add_executable(boot_ext4_test
 )
 target_compile_options(boot_ext4_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 target_include_directories(boot_ext4_test PRIVATE ${KSHIM_ROOT}/src/include)
+
+# --- ARMADA_BOOT disk boot host tests --------------------------------------
+# The manifest verifier and the board loader use the same BearSSL tree the
+# runtime build uses (the runtime receives it through
+# -DKSHIM_DISK_BOOT_BEARSSL).  Point KSHIM_TEST_BEARSSL_DIR at a BearSSL
+# source tree, or restore one next to the other build dependencies in
+# lib/bearssl, to build these two tests.  Without BearSSL they are skipped
+# and the rest of the suite still runs.
+set(KSHIM_TEST_BEARSSL_DIR "" CACHE PATH "BearSSL source tree for the ARMADA_BOOT host tests")
+if(NOT KSHIM_TEST_BEARSSL_DIR)
+    foreach(_candidate "${KSHIM_ROOT}/lib/bearssl" "$ENV{BEARSSL_DIR}")
+        if(_candidate AND IS_DIRECTORY "${_candidate}")
+            set(KSHIM_TEST_BEARSSL_DIR "${_candidate}")
+            break()
+        endif()
+    endforeach()
+endif()
+
+if(KSHIM_TEST_BEARSSL_DIR AND IS_DIRECTORY "${KSHIM_TEST_BEARSSL_DIR}")
+    message(STATUS "ARMADA_BOOT host tests: BearSSL ${KSHIM_TEST_BEARSSL_DIR}")
+    # The same curated crypto sources the runtime build compiles.
+    set(_kshim_test_bearssl_srcs
+        "${KSHIM_TEST_BEARSSL_DIR}/src/ec/ec_p256_m31.c"
+        "${KSHIM_TEST_BEARSSL_DIR}/src/ec/ec_secp256r1.c"
+        "${KSHIM_TEST_BEARSSL_DIR}/src/ec/ec_secp384r1.c"
+        "${KSHIM_TEST_BEARSSL_DIR}/src/ec/ec_secp521r1.c"
+        "${KSHIM_TEST_BEARSSL_DIR}/src/ec/ecdsa_i31_vrfy_asn1.c"
+        "${KSHIM_TEST_BEARSSL_DIR}/src/ec/ecdsa_i31_vrfy_raw.c"
+        "${KSHIM_TEST_BEARSSL_DIR}/src/ec/ecdsa_i31_bits.c"
+        "${KSHIM_TEST_BEARSSL_DIR}/src/ec/ecdsa_atr.c"
+        "${KSHIM_TEST_BEARSSL_DIR}/src/hash/sha2small.c"
+        "${KSHIM_TEST_BEARSSL_DIR}/src/codec/dec32be.c"
+        "${KSHIM_TEST_BEARSSL_DIR}/src/codec/enc32be.c"
+        "${KSHIM_TEST_BEARSSL_DIR}/src/codec/ccopy.c"
+        "${KSHIM_TEST_BEARSSL_DIR}/src/int/i32_div32.c")
+    file(GLOB _kshim_test_i31_srcs "${KSHIM_TEST_BEARSSL_DIR}/src/int/i31_*.c")
+    list(SORT _kshim_test_i31_srcs)
+    list(APPEND _kshim_test_bearssl_srcs ${_kshim_test_i31_srcs})
+    foreach(_f IN LISTS _kshim_test_bearssl_srcs)
+        if(NOT EXISTS "${_f}")
+            message(FATAL_ERROR "BearSSL source missing: ${_f}")
+        endif()
+    endforeach()
+
+    kshim_test(boot_disk_manifest_test boot_disk_manifest_test.c
+        "${KSHIM_ROOT}/src/core/boot_disk_manifest.c"
+        ${_kshim_test_bearssl_srcs})
+    target_include_directories(boot_disk_manifest_test PRIVATE
+        "${KSHIM_ROOT}/src/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        "${KSHIM_TEST_BEARSSL_DIR}/inc"
+        "${KSHIM_TEST_BEARSSL_DIR}/src")
+
+    kshim_test(boot_disk_load_test boot_disk_load_test.c
+        "${KSHIM_ROOT}/src/core/boot_disk_load.c"
+        "${KSHIM_ROOT}/src/core/boot_disk_manifest.c"
+        ${_kshim_test_bearssl_srcs})
+    target_include_directories(boot_disk_load_test PRIVATE
+        "${KSHIM_ROOT}/src/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        "${KSHIM_TEST_BEARSSL_DIR}/inc"
+        "${KSHIM_TEST_BEARSSL_DIR}/src")
+else()
+    message(STATUS "ARMADA_BOOT host tests: skipped (no BearSSL tree)")
+endif()
+

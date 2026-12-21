@@ -117,11 +117,17 @@ class BuildEntrypointDescriptorTests(unittest.TestCase):
         )
 
     def test_full_configuration_descriptor_declares_install_and_upgrade(self):
-        # The single universal package covers every registered model, and
-        # every registered model (TB710FU included) has the dual-slot backend.
+        # The single universal package covers every model the EDL device
+        # registry lists, and every one of them (TB710FU included) has the
+        # dual-slot backend.  The registered board with no EDL channel is not
+        # in that registry.
         models = tuple(json.loads(
             fixture.CONFIG_PATH.read_text(encoding="utf-8"))["profiles"])
-        self.assertEqual(set(models), set(fixture.OFFLINE_UPGRADE_MODELS))
+        self.assertLessEqual(set(models), set(fixture.OFFLINE_UPGRADE_MODELS))
+        self.assertEqual(
+            set(fixture.OFFLINE_UPGRADE_MODELS) - set(models),
+            set(fixture.WITHOUT_EDL_CHANNEL_MODELS),
+        )
         document = self._run_descriptor(models, ("--offline-upgrade",))
         self.assertEqual(document["operations"], ["install", "offline-upgrade"])
         self.assertEqual(document["recoveryManifests"], {})

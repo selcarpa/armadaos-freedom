@@ -97,8 +97,12 @@ int boot_settings_effective_board(const struct boot_settings *settings,
     }
 
     /* The manual choices only disambiguate the two Y700 generations that
-     * share one boot image; they never retarget a detected TB710FU. */
-    if (detected == DEVICE_BOARD_TB710FU) {
+     * share one boot image; they never retarget a detected TB710FU.
+     * elish is not a Y700 generation either: it carries its own board id
+     * (4) and its own ARMADA_BOOT directory, so a stored Y700 choice must
+     * never rename it.  The detected board wins there as well, which keeps
+     * the elish internal Linux payload selectable in the session settings. */
+    if (detected == DEVICE_BOARD_TB710FU || detected == DEVICE_BOARD_ELISH) {
         *out = detected;
         return BOOT_SETTINGS_OK;
     }

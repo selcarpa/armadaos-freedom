@@ -23,7 +23,25 @@ static struct kshim_ufs_ops Ops={
     .now_ms=now_ms,.delay_us=delay_us,.manage_link=true
 };
 /* Boards with a measured native UFS/SMMU profile and an installer-provisioned
- * ARMADA_BACKUP descriptor carrying their board id. */
+ * ARMADA_BACKUP descriptor carrying their board id.
+ *
+ * elish (Mi Pad 5 Pro, SM8250/Kona) is deliberately NOT in this list yet.
+ * Its disk-boot identity is board id 4 (see device_board_has_disk_boot),
+ * but the SM8250 native UFS/SMMU profile is not measured: the read-only
+ * collector still refuses the board in storage_probe_collect()
+ * (STORAGE_PROBE_BOARD_UNSUPPORTED), and the decoder in
+ * storage_ufs_dma.c only knows the measured SM8750/SM8850/SM8650 register
+ * windows.  Listing elish here alone would therefore not enable a working
+ * native path - the preflight would still fail with KSHIM_UFS_UNSUPPORTED -
+ * while listing it in the probe without a measured SM8250 window would read
+ * registers that were never validated.
+ *
+ * Release condition: measure the SM8250 (Kona) UFS/SMMU entry state on real
+ * hardware, confirm the UFS/SMMU windows and the SMMU stream layout against
+ * the decoder, then add DEVICE_BOARD_ELISH to storage_probe_collect(),
+ * storage_probe_native_capture() and kshim_ufs_dma_is_identity() together
+ * with this list.  Until that measurement exists, the elish native UFS
+ * backend stays closed and the ARMADA_BOOT disk boot cannot run on elish. */
 static bool native_board(uint32_t board)
 {
     return board==DEVICE_BOARD_TB322FC || board==DEVICE_BOARD_TB323FU ||
@@ -213,8 +231,7 @@ int storage_settings_native_read_boot(int (*reader)(const struct kshim_blockdev 
 int storage_settings_native_log_boot(uint32_t target, uint32_t phase,
                                     int32_t status)
 {
-    if(Backend.board!=DEVICE_BOARD_TB322FC && Backend.board!=DEVICE_BOARD_TB323FU &&
-       Backend.board!=DEVICE_BOARD_TB710FU)return KSHIM_UFS_UNSUPPORTED;
+    if(!native_board(Backend.board))return KSHIM_UFS_UNSUPPORTED;
     if(!storage_settings_native_ab_supported())return KSHIM_UFS_UNSUPPORTED;
     bool restore_off=!kshim_mmu_is_enabled();
     if(restore_off && (!kshim_mmu_root_table() || kshim_mmu_enable_current_cpu())){

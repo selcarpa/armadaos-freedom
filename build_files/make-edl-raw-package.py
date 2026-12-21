@@ -82,7 +82,7 @@ _MAX_OPTIONS_BYTES = 4096
 
 
 # Models that update only through ARMADA_BOOT (models.py: disk_boot without mirrored_boot).
-_ARMADA_BOOT_ONLY_MODELS = frozenset({"TB710FU"})
+_ARMADA_BOOT_ONLY_MODELS = frozenset({"TB710FU", "ELISH"})
 
 
 def _require_disk_boot_signing(models, disk_boot_cosign):
@@ -1439,7 +1439,7 @@ def _produce(args):
                 runtimes[name]["path"], model_dir / "runtime/runtime.bin"
             )
             recipes[name] = {"normal": normal, "diagnostic": diagnostic}
-            if args.disk_boot_cosign and name in {"TB322FC", "TB323FU", "TB710FU"}:  # DISK_BOOT_MODELS
+            if args.disk_boot_cosign and name in {"TB322FC", "TB323FU", "TB710FU", "ELISH"}:  # DISK_BOOT_MODELS
                 runtime_bytes = Path(runtimes[name]["path"]).read_bytes()
                 if b"ARMDSK1" not in runtime_bytes:
                     raise RuntimeError(

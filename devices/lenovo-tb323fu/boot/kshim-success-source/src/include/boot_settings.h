@@ -23,6 +23,9 @@
  * UNKNOWN included. A manual choice always yields the requested board, even
  * when detection disagrees or is UNKNOWN, and the stored choice is never
  * rewritten by detection; it stays until the caller explicitly sets AUTO.
+ * The manual choices only disambiguate the two Y700 generations, so a
+ * detected TB710FU and a detected elish are never retargeted by them: both
+ * keep the detected board as their effective one.
  *
  * boot_settings_resolve_default() maps the stored default target onto the
  * caller's current array of real boot system targets (ANDROID / INTERNAL / TF).

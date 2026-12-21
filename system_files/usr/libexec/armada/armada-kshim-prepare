@@ -17,11 +17,14 @@ usage() {
 Usage: armada-kshim-prepare --boot-dir DIR --sysroot DIR --stock-boot FILE
          --runtime FILE --packer FILE --unpacker FILE --repacker FILE
          --avbtool FILE --out DIR [--source-label TEXT] [--entry FILE]
+         [--board TB322FC|ELISH]
 
 Selects the native default BLS entry, exports its metadata, and packs a
 verified candidate under OUT/candidate. OUT must not exist or be empty.
 --entry uses an explicit BLS file instead, absolute or relative to --boot-dir;
 kshim-select-boot.py resolves and validates it.
+--board selects the device-tree profile of the packer (TB322FC or ELISH);
+without it the packer keeps its default TB322FC profile.
 Environment overrides: KSHIM_LIBEXEC (default /usr/libexec/armada),
 ARGS_FILE (default /usr/lib/armada/bootimg-args).
 EOF
@@ -39,6 +42,7 @@ out=""
 source_label=""
 entry=""
 explicit_entry=0
+board=""
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -53,6 +57,7 @@ while [ "$#" -gt 0 ]; do
         --out) [ "$#" -ge 2 ] || die "missing value for --out"; out=$2; shift 2 ;;
         --source-label) [ "$#" -ge 2 ] || die "missing value for --source-label"; source_label=$2; shift 2 ;;
         --entry) [ "$#" -ge 2 ] || die "missing value for --entry"; entry=$2; explicit_entry=1; shift 2 ;;
+        --board) [ "$#" -ge 2 ] || die "missing value for --board"; board=$2; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) die "unknown argument: $1" ;;
     esac
@@ -152,6 +157,9 @@ builder_args=(
 )
 if [ -n "$source_label" ]; then
     builder_args+=(--source-label "$source_label")
+fi
+if [ -n "$board" ]; then
+    builder_args+=(--board "$board")
 fi
 
 python3 "$builder" "${builder_args[@]}" \

@@ -32,7 +32,10 @@ from updates import (
 )
 from updates.recovery_layout import RecoveryLayoutError
 
-MODEL_NAMES = ("TB322FC", "TB323FU", "TB710FU")
+MODEL_NAMES = ("TB322FC", "TB323FU", "TB710FU", "ELISH")
+# The device-tree compatible tokens are vendor-prefixed board names.  The
+# registry is not Lenovo-only: ELISH is a Xiaomi board.
+VENDOR_PREFIXES = (b"lenovo,", b"xiaomi,")
 FIELD_NAMES = (
     "compatible",
     "soc_compatible",
@@ -70,12 +73,22 @@ EXPECTED_CAPABILITIES = {
         False,
         True,
     ),
+    "ELISH": (
+        (b"xiaomi,elish",),
+        (b"qcom,sm8250",),
+        4,
+        True,
+        False,
+        False,
+        True,
+    ),
 }
 EXPECTED_PROFILES = {
     (b"lenovo,elden", (b"qcom,sm8750",), 1),
     (b"lenovo,baldur", (b"qcom,sm8850", b"qcom,kaanapali"), 2),
     (b"lenovo,tb323fu", (b"qcom,sm8850", b"qcom,kaanapali"), 2),
     (b"lenovo,tb710fu", (b"qcom,sm8650",), 3),
+    (b"xiaomi,elish", (b"qcom,sm8250",), 4),
 }
 
 
@@ -92,7 +105,7 @@ class ModelCapabilityTableTests(unittest.TestCase):
         with self.assertRaises(dataclasses.FrozenInstanceError):
             capability.gbl_envelope = True
 
-    def test_registered_models_are_exactly_the_three_boards(self):
+    def test_registered_models_are_exactly_the_four_boards(self):
         self.assertEqual(len(models.MODELS), len(MODEL_NAMES))
         self.assertEqual(set(models.MODELS), set(MODEL_NAMES))
 
@@ -116,7 +129,7 @@ class ModelCapabilityTableTests(unittest.TestCase):
                 self.assertTrue(capability.soc_compatible)
                 for token in capability.compatible:
                     self.assertIs(type(token), bytes)
-                    self.assertTrue(token.startswith(b"lenovo,"))
+                    self.assertTrue(token.startswith(VENDOR_PREFIXES))
                 for token in capability.soc_compatible:
                     self.assertIs(type(token), bytes)
                     self.assertTrue(token.startswith(b"qcom,"))
@@ -132,7 +145,7 @@ class ModelCapabilityTableTests(unittest.TestCase):
                 with self.subTest(token=token):
                     self.assertNotIn(token, owners)
                     owners[token] = name
-        self.assertEqual(len(owners), 8)
+        self.assertEqual(len(owners), 10)
 
     def test_derived_sets_are_exact_and_follow_the_flags(self):
         self.assertIsInstance(models.AUTHORIZED_MODELS, frozenset)
@@ -142,7 +155,7 @@ class ModelCapabilityTableTests(unittest.TestCase):
         self.assertEqual(models.AUTHORIZED_MODELS, frozenset(MODEL_NAMES))
         self.assertEqual(
             models.OFFLINE_UPGRADE_MODELS,
-            frozenset(("TB322FC", "TB323FU", "TB710FU")))
+            frozenset(("TB322FC", "TB323FU", "TB710FU", "ELISH")))
         self.assertEqual(
             models.MIRROR_POLICY_MODELS,
             frozenset(("TB322FC", "TB323FU")))
@@ -151,10 +164,10 @@ class ModelCapabilityTableTests(unittest.TestCase):
             frozenset(("TB322FC", "TB323FU")))
         self.assertEqual(
             models.DISK_BOOT_MODELS,
-            frozenset(("TB322FC", "TB323FU", "TB710FU")))
+            frozenset(("TB322FC", "TB323FU", "TB710FU", "ELISH")))
         self.assertEqual(
             dict(models.DISK_BOOT_BOARDS),
-            {"TB322FC": 1, "TB323FU": 2, "TB710FU": 3})
+            {"TB322FC": 1, "TB323FU": 2, "TB710FU": 3, "ELISH": 4})
         self.assertEqual(models.GBL_MODELS, frozenset(("TB323FU",)))
         for name, capability in models.MODELS.items():
             with self.subTest(model=name):
@@ -202,7 +215,7 @@ class ModelCapabilityTableTests(unittest.TestCase):
                 self.assertEqual(len(entry), 3)
                 alias, socs, board_id = entry
                 self.assertIs(type(alias), bytes)
-                self.assertTrue(alias.startswith(b"lenovo,"))
+                self.assertTrue(alias.startswith(VENDOR_PREFIXES))
                 self.assertIs(type(socs), tuple)
                 self.assertTrue(socs)
                 for soc in socs:
@@ -240,6 +253,27 @@ class ModelCapabilityTableTests(unittest.TestCase):
         self.assertIn((b"lenovo,tb710fu", (b"qcom,sm8650",), 3),
                       models.RECOVERY_PROFILES)
 
+    def test_elish_is_an_armada_boot_only_upgrade_model_without_gbl(self):
+        # ELISH (Xiaomi Pad 5 Pro) installs with Android kept in place and
+        # updates only through ARMADA_BOOT generations, so it never takes the
+        # raw-Boot A/B writer, the mirror-policy marker or a GBL envelope.
+        capability = models.MODELS["ELISH"]
+        self.assertEqual(capability.compatible, (b"xiaomi,elish",))
+        self.assertEqual(capability.soc_compatible, (b"qcom,sm8250",))
+        self.assertEqual(capability.board_id, 4)
+        self.assertTrue(capability.offline_upgrade)
+        self.assertFalse(capability.mirrored_boot)
+        self.assertTrue(capability.disk_boot)
+        self.assertFalse(capability.gbl_envelope)
+        self.assertIn("ELISH", models.OFFLINE_UPGRADE_MODELS)
+        self.assertNotIn("ELISH", models.MIRROR_POLICY_MODELS)
+        self.assertNotIn("ELISH", models.RAW_BOOT_UPGRADE_MODELS)
+        self.assertIn("ELISH", models.DISK_BOOT_MODELS)
+        self.assertNotIn("ELISH", models.GBL_MODELS)
+        self.assertEqual(models.BOARD_MODELS[4], "ELISH")
+        self.assertIn((b"xiaomi,elish", (b"qcom,sm8250",), 4),
+                      models.RECOVERY_PROFILES)
+
     def test_upgrade_path_follows_the_running_boot_source(self):
         for name in ("TB322FC", "TB323FU"):
             with self.subTest(model=name):
@@ -250,6 +284,10 @@ class ModelCapabilityTableTests(unittest.TestCase):
         for source in (None, "android_boot", "", "ARMADA_BOOT"):
             with self.subTest(source=source):
                 self.assertFalse(models.upgrade_path_allowed("TB710FU", source))
+        self.assertTrue(models.upgrade_path_allowed("ELISH", "armada_boot"))
+        for source in (None, "android_boot", "", "ARMADA_BOOT"):
+            with self.subTest(source=source):
+                self.assertFalse(models.upgrade_path_allowed("ELISH", source))
         self.assertFalse(models.upgrade_path_allowed("TB999XX", "armada_boot"))
         self.assertFalse(models.upgrade_path_allowed(None, None))
 
@@ -304,7 +342,15 @@ class EdlProfileAliasTests(unittest.TestCase):
                 encoding="utf-8"))
 
     def test_all_registry_models_have_a_profile(self):
-        self.assertEqual(set(self.config["profiles"]), set(models.MODELS))
+        # The EDL device registry lists the boards the EDL 9008 raw package
+        # can flash.  Every such board must be a registered model, and every
+        # registered model is either flashed that way or is deliberately out
+        # of the EDL shape.
+        self.assertLessEqual(set(self.config["profiles"]), set(models.MODELS))
+        self.assertEqual(
+            set(models.MODELS) - set(self.config["profiles"]),
+            set(models.WITHOUT_EDL_CHANNEL_MODELS),
+        )
 
     def test_profile_identity_and_alias_sets_are_consistent(self):
         for name, profile in self.config["profiles"].items():
@@ -315,8 +361,13 @@ class EdlProfileAliasTests(unittest.TestCase):
             device = profile["compatible"]["device"]
             soc = profile["compatible"]["soc"].lower()
             with self.subTest(model=name):
-                self.assertIn(f"lenovo,{device}".encode("ascii"),
-                              capability.compatible)
+                # The profile names the board, not its vendor: the registry
+                # carries the vendor-prefixed device-tree token.
+                board_aliases = {
+                    alias.split(b",", 1)[1].decode("ascii")
+                    for alias in capability.compatible
+                }
+                self.assertIn(device, board_aliases)
                 self.assertIn(f"qcom,{soc}".encode("ascii"),
                               capability.soc_compatible)
                 self.assertLessEqual(required, accepted)

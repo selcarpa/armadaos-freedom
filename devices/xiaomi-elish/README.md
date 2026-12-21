@@ -361,7 +361,16 @@ Android 回退已验证：同一镜像在菜单里回选「原厂 Android」可�
   遗留 DSP remoteproc 固件（归 M5）与 GPU SQE ucode 版本待复测。M4.3 手写笔待后续。
   详见 [M4-PLAN.md](docs/M4-PLAN.md)。
 - M5 音频：CS35L41 ×4 + WCD938x 在 sm8250-sndcard 布线 + ALSA UCM。
-- M6 充电/电量（双电芯）、WiFi/BT、相机节点、安装流程与 OTA（`armada-kshim-sync` 需按
+- **M6 装机刷入**：阶段 1、2 已完成。① 模型能力表登记 `ELISH`（board_id=4，
+  不补 EDL profile——elish 进不了 9008）；kShim 磁盘引导已打开（manifest 接受
+  board id 4、路径表加 elish），host 测试 86/86 通过；`native_board()` 仍**不含**
+  ELISH，因为 SM8250 UFS/SMMU 实机参数未测。② 正式 initramfs 改走**自制 init**
+  （UFS/ext4 已内建，无需 dracut，也无需 ARM64 容器），262 KB，QEMU 冒烟通过；
+  boot 打包器改成 `--board` 参数化并支持 elish 的 **v3 boot 头**（保留原厂 ramdisk、
+  重定位 Linux Image 的 `text_offset`），ELISH installed 布局 404 项检查全通过。
+  **TB322FC 默认路径逐字节零变化已验证。** 遗留：安装器适配、192 MiB boot 分区
+  预算、OTA 签名通道、实机验证。详见 [M6-PLAN.md](docs/M6-PLAN.md)。
+- M6 充电/电量（双电芯）、WiFi/BT、相机节点（`armada-kshim-sync` 需按
   `xiaomi,elish` 匹配）。
 
 ## 组件来源与许可

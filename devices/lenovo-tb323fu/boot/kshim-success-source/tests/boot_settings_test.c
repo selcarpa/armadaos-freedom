@@ -117,6 +117,37 @@ static void test_effective_board(void)
     assert(settings.device_choice == BOOT_DEVICE_TB323FU);
 }
 
+/* A detected elish is its own effective board: it is not a Y700 generation,
+ * so a stored manual Y700 choice never renames it and its ARMADA_BOOT board
+ * id (4) and directory stay elish. */
+static void test_effective_board_elish(void)
+{
+    struct boot_settings settings;
+    enum device_board out = DEVICE_BOARD_TB322FC;
+
+    assert(boot_settings_init(&settings) == BOOT_SETTINGS_OK);
+
+    /* AUTO follows the detected elish. */
+    assert(boot_settings_effective_board(&settings, DEVICE_BOARD_ELISH,
+                                         &out) == BOOT_SETTINGS_OK);
+    assert(out == DEVICE_BOARD_ELISH);
+
+    /* A stored Y700 manual choice never retargets it, and the stored choice
+     * is left untouched. */
+    settings.device_choice = BOOT_DEVICE_TB322FC;
+    assert(boot_settings_effective_board(&settings, DEVICE_BOARD_ELISH,
+                                         &out) == BOOT_SETTINGS_OK);
+    assert(out == DEVICE_BOARD_ELISH);
+    settings.device_choice = BOOT_DEVICE_TB323FU;
+    assert(boot_settings_effective_board(&settings, DEVICE_BOARD_ELISH,
+                                         &out) == BOOT_SETTINGS_OK);
+    assert(out == DEVICE_BOARD_ELISH);
+    assert(settings.device_choice == BOOT_DEVICE_TB323FU);
+
+    /* elish is an ARMADA_BOOT disk-boot board. */
+    assert(device_board_has_disk_boot(DEVICE_BOARD_ELISH));
+}
+
 /* Negative and upper out-of-range enum values are rejected for both fields;
  * NULL is rejected. */
 static void test_validate_rejects_out_of_range(void)
@@ -340,6 +371,7 @@ int main(void)
     test_defaults();
     test_valid_record_unchanged();
     test_effective_board();
+    test_effective_board_elish();
     test_validate_rejects_out_of_range();
     test_resolve_default_mapping();
     test_resolve_needs_selection();

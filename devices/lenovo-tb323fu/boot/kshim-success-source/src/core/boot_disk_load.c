@@ -2,6 +2,7 @@
 #include "boot_disk_load.h"
 #include "boot_disk_manifest.h"
 #include "boot_ext4.h"
+#include "device_info.h"
 
 #include <bearssl_hash.h>
 #include <string.h>
@@ -10,9 +11,15 @@
 
 #define KSHIM_MANIFEST_SIG_MAX  72u
 
+/* The ARMADA_BOOT board ids.  They are the enum values of enum device_board
+ * (asserted in device_info.h) and the board_id the manifest producer
+ * registers per disk-boot model in
+ * system_files/usr/lib/armada/updates/models.py.  The directory name below
+ * is the model key of the same registry. */
 #define KSHIM_BOARD_TB322FC     1u
 #define KSHIM_BOARD_TB323FU     2u
 #define KSHIM_BOARD_TB710FU     3u
+#define KSHIM_BOARD_ELISH       4u
 
 struct kshim_board_paths {
     uint32_t board;
@@ -40,6 +47,12 @@ static const struct kshim_board_paths kshim_board_table[] = {
         "/armada/boot/TB710FU/manifest.sig",
         "/armada/boot/TB710FU/board.dtb",
     },
+    {
+        KSHIM_BOARD_ELISH,
+        "/armada/boot/ELISH/manifest.bin",
+        "/armada/boot/ELISH/manifest.sig",
+        "/armada/boot/ELISH/board.dtb",
+    },
 };
 
 static const struct kshim_board_paths kshim_board_table_recovery[] = {
@@ -60,6 +73,12 @@ static const struct kshim_board_paths kshim_board_table_recovery[] = {
         "/armada/recovery/TB710FU/manifest.bin",
         "/armada/recovery/TB710FU/manifest.sig",
         "/armada/recovery/TB710FU/board.dtb",
+    },
+    {
+        KSHIM_BOARD_ELISH,
+        "/armada/recovery/ELISH/manifest.bin",
+        "/armada/recovery/ELISH/manifest.sig",
+        "/armada/recovery/ELISH/board.dtb",
     },
 };
 

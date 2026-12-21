@@ -368,8 +368,9 @@ Android 回退已验证：同一镜像在菜单里回选「原厂 Android」可�
   （UFS/ext4 已内建，无需 dracut，也无需 ARM64 容器），262 KB，QEMU 冒烟通过；
   boot 打包器改成 `--board` 参数化并支持 elish 的 **v3 boot 头**（保留原厂 ramdisk、
   重定位 Linux Image 的 `text_offset`），ELISH installed 布局 404 项检查全通过。
-  **TB322FC 默认路径逐字节零变化已验证。** 遗留：安装器适配、192 MiB boot 分区
-  预算、OTA 签名通道、实机验证。详见 [M6-PLAN.md](docs/M6-PLAN.md)。
+  **TB322FC 默认路径逐字节零变化已验证。** 遗留：安装器适配、boot 分区容量
+  复核、OTA 签名通道、实机验证。完成记录与阶段 3 计划见
+  [M6-NEXT-STEPS.md](docs/M6-NEXT-STEPS.md)，阶段细节见 [M6-PLAN.md](docs/M6-PLAN.md)。
 - M6 充电/电量（双电芯）、WiFi/BT、相机节点（`armada-kshim-sync` 需按
   `xiaomi,elish` 匹配）。
 

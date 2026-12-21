@@ -187,5 +187,6 @@ sha256 `7b07b4cfb6564315a058a352b585c527a58ccbd027b1f2e28aa8732664731bc1`。
 
 ## 5. 参考
 
+- [M6 完成记录与阶段 3 计划](M6-NEXT-STEPS.md)：本文的收束版本，含下一阶段 P0–P3。
 - [rootfs 构建流程](rootfs/README.md)：正式 rootfs、initramfs 方案与 capsule 结构。
 - [M4 完成记录](M4-PLAN.md)：驱动共存与桌面校准。

@@ -319,6 +319,12 @@ python3 devices/xiaomi-elish/boot/build_linux_boot_v3.py \
 - 打包内核 137,099,400 B **超过**保守 128 MiB loader 预算，必须显式
   `--raw-profile xbl-evidence`。192 MiB profile 来自 XBL memory map 的
   `0xA0000000,0x10000000,"Kernel"` 256 MiB reservation，是证据而非实测。
+  > **装机路径不依赖这条证据预算。** 上面是单体镜像（fastboot 直接引导
+  > Linux）的形态。ARMADA_BOOT 装机路径是拆分模型：`boot_a`/`boot_b` 只留
+  > 原厂 Android 内核 + ramdisk + Freedom 启动器（raw 约 57 MiB，落在 ABL
+  > fallback `PCD RamdiskEndAddress=0x05600000` = 86 MiB 以内），Linux 内核
+  > 与 initramfs 走 ARMADA_BOOT 的 manifest 目录。详见
+  > [docs/M6-NEXT-STEPS.md](docs/M6-NEXT-STEPS.md) §5。
 - 输出 157,024,256 B；`boot_a/b` 分区实际 192 MiB（原厂镜像只有 128 MiB）。
 - `repack_boot_v3.py` 的 `--minimal-avb` 把 AVB footer 放在真实内容末尾（分区长度取整），
   `--pad-to-max-output` 则填充到 192 MiB；两者互斥。

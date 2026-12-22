@@ -18,10 +18,11 @@
   而是三处打包语义都不同（ramdisk 保留、`text_offset` 重定位、boot 分区大小）。
   v3 路线在 `devices/xiaomi-elish/boot/build_linux_boot_v3.py` 里早就存在，
   本阶段做的是把 v4 驱动参数化，让它能同时走两条路线。
-- **下一阶段（阶段 3）的前置是安装器**。`armada-installer` 的分区模型写死
-  给 AOSP 布局（找 `userdata` / `ARMADA_BOOT` / `ARMADA_ROOT`），
-  而 elish 内部 UFS 上是 Xiaomi 动态分区（super/cust/system），没有
-  `userdata`。不改安装器，ARMADA_BOOT 磁盘安装这条路线根本走不通。
+- **下一阶段（阶段 3）的前置是安装器**。`armada-installer` 的分区模型假定
+  单设备、512 字节扇区、且在 `userdata` 之后划区；而 elish 内部 UFS 有 6 个
+  LUN、扇区 4096 字节。不改安装器，ARMADA_BOOT 磁盘安装这条路线走不通。
+  （**2026-12-22 更正**：阶段 1–2 记的「elish 没有 `userdata`」是错的——
+  `userdata` 在 LUN 0 末位且 grow-to-fill。见 §4。）
 
 ### 0.1 本阶段修复的两个「假绿」问题
 
@@ -232,7 +233,7 @@ offline verification PASSED
 
 | # | 项目 | 状态 | 归属 |
 | --- | --- | --- | --- |
-| 1 | 安装器适配 elish | `armada-installer` 的分区模型写死给 AOSP 的 `userdata`；elish 是 Xiaomi 动态分区（super/cust/system） | 阶段 3 |
+| 1 | 安装器适配 elish | `armada-installer` 假定单设备、512 字节扇区；elish 是 6 个 LUN、4096 字节扇区 | 阶段 3 |
 | 2 | boot 容量 | packed 137 MB > 保守 128 MiB；用 `--raw-profile xbl-evidence` 绕过（**非实测上限**） | 阶段 3 |
 | 3 | OTA 签名 | manifest 公钥在仓库里（`system_files/etc/pki/containers/armadaos-freedom.pub`），**私钥不在仓库** | 阶段 3 |
 | 4 | SM8250 UFS/SMMU profile | 未实测，`native_board()` 保持不含 ELISH | 阶段 3（需真机） |
@@ -241,45 +242,128 @@ offline verification PASSED
 | 7 | 内核噪声 | `DSI PLL(0) lock failed`、`orphan reparent failed: -110`、`pmic-spmi probe failed -5` | M4.2 遗留 |
 | 8 | 充电/电量、WiFi/BT、相机节点 | 未做 | M5/M6 |
 
-## 4. 阶段 3 计划
+## 4. elish 内部存储的实测布局
+
+以下数字来自原厂固件包 `elish_images_OS1.0.2.0.TKYCNXM_13.0/images/` 里的
+`partition.xml`（`SECTOR_SIZE_IN_BYTES = 4096`）与 `gpt_backup*.bin`，
+不是推测。
+
+**内部 UFS 有 6 个 LUN**，安装器只操作 LUN 0：
+
+| LUN | 内容 | 关键分区 |
+| --- | --- | --- |
+| 0 | HLOS（Android） | `cust` 1 GiB、`super` 8.5 GiB、**`userdata` 12 GiB（末位，grow-to-fill）**、`rescue` 128 MiB |
+| 1–3 | 小分区 | 合计 < 32 MiB |
+| 4 | 固件 | **`boot_a` 192 MiB、`boot_b` 192 MiB**、`vendor_boot_a/b` 96 MiB、`dsp_a/b` 64 MiB、`modem_a/b` 448 MiB |
+| 5 | 其他 | < 32 MiB |
+
+**这里修正了阶段 1–2 的一个判断**：此前认为「elish 上没有 `userdata`、是
+纯动态分区布局」是**错的**。`userdata` 存在（LUN 0 末位分区，按
+`GROW_LAST_PARTITION_TO_FILL_DISK=true` 撑满剩余空间）。这直接改变了安装器
+的适配方向——不是「另找地方划 root」，而是**和原仓库一样缩容 userdata、
+在它之后划分区**。
+
+另外，`stock boot.img` 是 128 MiB，而 `boot_a` / `boot_b` 分区各 **192 MiB**
+（192 MiB 来自 `partition.xml`，GPT 备份里算出来是 24 MiB 是因为当时按
+512 字节扇区折算，误导）。所以 boot 分区本身还有 64 MiB 余量。
+
+## 5. 阶段 3 计划
 
 ### P0：安装器适配 elish（最关键）
 
-`armada-installer` 现在做的是：找 `userdata` / `ARMADA_BOOT` / `ARMADA_ROOT`
-三个分区，复用 `userdata` 的空间划出 ESP(512 MiB) / BOOT(1 GiB) / ROOT(≥32 GiB)。
+原仓库的安装语义是：
 
-elish 内部 UFS 上是 Xiaomi 动态分区，**没有 `userdata`**。要做的是：
+- `userdata` **之前**的所有分区原样保留（含 stock boot 分区）；
+- `userdata` 缩容到 `--userdata-gib`，**在它之后**划
+  ESP(512 MiB, FAT) / ARMADA_BOOT(1 GiB, ext4) / ARMADA_ROOT(≥32 GiB, btrfs)；
+- 装好后 Android 仍从自己那个**未被改动的** boot 分区原生启动。
 
-1. 分区发现：识别 elish 的 super / cust / system 布局，决定 ARMADA_ROOT 从哪
-   划（cust 或 system 的空闲区？还是新划？），以及 Android 各分区**保留**
-   策略——目标形态是「Android 与 Linux 并存」。
-2. 写入顺序必须**保守可回滚**：elish 没有 EDL 9008，刷坏只能 fastboot。
-3. 产出的 `installer-result.json` 与 `kshim-build-boot.py --layout installed`
-   对接（现在已经能吃这个格式）。
+映射到 elish 正好成立：
 
-这一步**可以完全离线推进**：分区发现逻辑与布局判定用 mock GPT 验证，
-不需要碰真机。
+| 原仓库 | elish |
+| --- | --- |
+| stock boot 分区（保留） | **LUN 4 的 `boot_a` / `boot_b`**（保留，Android 原生启动） |
+| `userdata`（缩容） | LUN 0 的 `userdata`（缩容） |
+| ESP / ARMADA_BOOT / ARMADA_ROOT | 划在 LUN 0 的 `userdata` 之后 |
 
-### P1：boot 容量复核（跟着 P0 一起做）
+要做的是：
 
-现在有个值得复核的事实：安装器给 ARMADA_BOOT 划的是 **1 GiB**
-（`BOOT_SIZE = GIB`，且有 `must be exactly 1 GiB` 的校验），而 128 MiB 那个
-上限来自**原厂 stock boot 分区**（用 fastboot 刷时才有约束）。
+1. **分区发现**：处理多 LUN 与 4096 字节扇区（原仓库的安装器假定单设备、
+   512 字节扇区），在 LUN 0 上定位 `userdata` 及其后的空闲区。
+2. **保守可回滚的写入顺序**：elish 没有 EDL 9008，刷坏只能 fastboot。
+3. `installer-result.json` 与 `kshim-build-boot.py --layout installed` 对接
+   （格式已经能吃）。
 
-当前打包器写死 `boot:size == boot_size`（ELISH = 128 MiB），是**比实际需要
-更紧**的限制——packed kernel 那 137 MB 超的是「保守策略 + 固定 padding」，
-不是硬约束。要确认装机路径能否产出更大的镜像（192 MiB GPT 实际分区，
-或直接 1 GiB ARMADA_BOOT），而不是继续沿用从 XBL 内存预留推断出来的
-证据预算。
+这一步**可以完全离线推进**：分区发现逻辑与布局判定用 mock GPT 验证。
 
-### P2：OTA 签名通道
+### P1：把装机路径改成「拆分模型」（重要修正）
 
-需要先做一个决定：**用现有私钥，还是自建一套**。自建的话要把新公钥编进
-kShim（`build-edl-runtime.sh` 从 `system_files/etc/pki/containers/armadaos-freedom.pub`
-生成 `armada_disk_boot_key.h`）。然后在 elish 上验证
-`armada-kshim-sync` / `bootimg-update` / `update-reserve` / `esp-rename`。
+阶段 1–2 打的 elish installed `boot.img` 是**单体**的：原厂 Android + shim +
+机身 Linux + 诊断 Linux + 两个 DTB + initramfs，raw 137429452 字节（131 MiB）。
 
-### P3：实机验证
+但仓库里 TB322FC / TB323FU / TB710FU 用的 ARMADA_BOOT 模型是**拆分**的：
+
+| 位置 | 内容 |
+| --- | --- |
+| `boot_a` / `boot_b` | 只保留原厂 Android 内核 + ramdisk，加 Freedom 启动器（AospPreserved） |
+| `ARMADA_BOOT` | Linux 内核、initramfs、板级 DTB，走 `/armada/boot/<机型>/{manifest.bin,manifest.sig,board.dtb}` + `kernel.img` + `initramfs.img` |
+
+依据：`docs/edl-package.zh-CN.md` 与 `devices/lenovo-tb710fu/README.md` 的
+ARMADA_BOOT 段落；kShim 侧 `src/core/boot_disk_load.c` 已有
+`/armada/boot/ELISH/...` 路径表（阶段 1 加的），
+`build_files/boot-disk-manifest.py` 也已登记 `ELISH: 4`。
+
+**这个修正顺带解决了 137 MB 的容量问题**：单体镜像的 131 MiB raw 里，
+52.3 MiB 是原厂 Android base 内核；拆开后 boot 镜像只剩 base + shim，
+raw 约 57 MiB。
+
+### P2：boot 与 ARMADA_BOOT 容量（已定）
+
+| 对象 | 定值 | 依据 |
+| --- | --- | --- |
+| boot.img（写入 `boot_a`/`boot_b`） | **128 MiB** | 与原厂 stock 同尺寸；`boot_a`/`boot_b` 各 192 MiB，留 64 MiB 余量，以后要涨不必重分区 |
+| ARMADA_BOOT 分区 | **1 GiB** | 沿用原仓库（`BOOT_SIZE = GIB`，且有 `must be exactly 1 GiB` 校验） |
+
+**关键在于别把镜像做大，而是把载荷拆开**——真正卡住的是 loader 内存预算，
+不是分区大小：
+
+| 载荷 | raw 大小 | 对照 |
+| --- | --- | --- |
+| 单体（现状） | 131 MiB | 超保守 128 MiB → 需要 `--raw-profile xbl-evidence` |
+| 拆分后（Android + shim） | ~57 MiB | 保守 128 MiB ✓，ABL fallback `PCD RamdiskEndAddress=0x05600000`（86 MiB）✓ |
+
+也就是说，**那条从未实测的 192 MiB「证据预算」可以退出关键路径**——
+它是按 XBL 内存映射行推断的，而 ABL 的 fallback 只有 86 MiB，只有拆载荷
+才真正稳妥。
+
+Linux 载荷走 ARMADA_BOOT 时另有独立预算：`boot-disk-manifest.py` 限制
+kernel ≤ 128 MiB、`KSHIM_KERNEL_CAP = 130 MiB`（`text_offset + image_size`），
+initramfs ≤ 128 MiB，DTB ≤ 256 KiB。当前 kernel 65 MB（含 `text_offset`
+0x80000）、initramfs 262 KB、DTB 128 KB，均有大量余量。
+
+### P3：OTA 签名通道
+
+签名链路已核实：
+
+- **签名**：`make-edl-raw-package.py` 的 `_sign_disk_record()` 调
+  `cosign sign-blob --yes --key env://COSIGN_PRIVATE_KEY --tlog-upload=false`；
+- **验签**：`openssl dgst -sha256 -verify <公钥> -signature <DER>`，
+  公钥是 P-256；
+- **信任锚**：`system_files/etc/pki/containers/armadaos-freedom.pub`，
+  编译期由 `build-edl-runtime.sh` 生成 `armada_disk_boot_key.h`
+  （`armada_disk_boot_key[65]`）编进 kShim；运行时 `signature.py` 用
+  `/etc/pki/containers/armadaos-freedom.pub`。
+
+要做的是：
+
+1. 生成新的 P-256 密钥对，**私钥留在本机受限目录、不进仓库**，公钥替换
+   仓库里那份；
+2. 用新公钥**重编 kShim runtime**，并重打所有 boot 产物与包；
+3. 本机缺 `cosign`，需先安装（走代理）；
+4. 然后在 elish 上验证 `armada-kshim-sync` / `bootimg-update` /
+   `update-reserve` / `esp-rename`。
+
+### P4：实机验证
 
 装机 → UFS 引导进桌面 → Android 保留与回退 → OTA 升级/回滚。
 需要真机，且要注意：
@@ -289,7 +373,7 @@ kShim（`build-edl-runtime.sh` 从 `system_files/etc/pki/containers/armadaos-fre
 - 保留可恢复的 fastboot 路径；
 - 顺带实测 SM8250 的 UFS/SMMU 参数，解冻 `native_board()`。
 
-## 5. 仓库与流程事项
+## 6. 仓库与流程事项
 
 - 提交 `0e7090b4` 已推送到 `origin/feat/elish-m4`，工作区干净。
 - 产物命名带版本号，保留旧版本目录便于回溯；`report.json` + `--source-label`
@@ -299,17 +383,24 @@ kShim（`build-edl-runtime.sh` 从 `system_files/etc/pki/containers/armadaos-fre
 - **不要把 TB323FU 或 elish 的离线验证写成实机通过**——本文所有 404 / 952 /
   86 项数字都属于离线证据。
 
-## 6. 待决问题
+## 7. 决策记录（2026-12-22）
 
-1. **OTA 私钥**：用现有私钥还是自建？自建要重编 kShim 并重打所有 boot 产物。
-2. **boot 目标容量**：装机路径最终定 128 MiB、192 MiB 还是 1 GiB ARMADA_BOOT？
-   这决定 `--raw-profile` 是长期方案还是过渡。
-3. **Android 保留形态**：elish 上 Android 是完全保留（只读共存）还是允许
-   「切到 Linux 后不可回退」？影响安装器的写入顺序设计。
-4. **DSP 固件来源**：从原厂 `dspso.bin` 精确甄别厂商签名版，还是接受
-   音频不可用先推其他功能？
+| # | 议题 | 决策 | 落点 |
+| --- | --- | --- | --- |
+| 1 | OTA manifest 签名密钥 | **自建一套** | 新 P-256 密钥对；公钥替换仓库那份，私钥留在本机不进仓库；需重编 runtime 与全部产物 |
+| 2 | boot 容量 | **boot.img = 128 MiB，ARMADA_BOOT = 1 GiB**；真正要做的是拆分载荷而非放大镜像 | P1 + P2 |
+| 3 | Android 保留形态 | **符合原仓库**：userdata 之前的所有分区（含 `boot_a`/`boot_b`）原样保留，Android 从自己未被改动的分区原生启动；userdata 缩容 | P0 |
+| 4 | DSP remoteproc 固件 | **接受音频/传感器不可用**，延后到 M5 | M4.2 树的 `firmware` 叶子已置为 paused |
 
-## 7. 参考
+决策 1 的补充事实：**仓库里没有任何私钥**（全仓库无 `.key` / `.pem` 私钥文件），
+所以现状根本签不出 manifest —— 自建不只是「更干净」，而是唯一可行路径。
+现有公钥是 P-256（prime256v1），验签走 openssl，与 cosign 签出的 DER 兼容。
+
+决策 2 的补充事实：阶段 1–2 记的「elish 上没有 `userdata`」是**错的**，
+`userdata` 在 LUN 0 末位且 grow-to-fill；这让「照搬原仓库语义」成为可能。
+详见 §4。
+
+## 8. 参考
 
 - [M6 计划与阶段 1–2 细节](M6-PLAN.md)
 - [rootfs 构建流程与 initramfs 方案](../rootfs/README.md)

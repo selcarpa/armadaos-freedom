@@ -167,22 +167,28 @@ sha256 `7b07b4cfb6564315a058a352b585c527a58ccbd027b1f2e28aa8732664731bc1`。
 
 | # | 项目 | 状态 |
 | --- | --- | --- |
-| 1 | 安装器适配 elish | `armada-installer` 还没认 elish 的内部 UFS 与 Xiaomi 动态分区（super/cust/system）；`installer-result.json` 目前是模板 + 离线模拟值 |
-| 2 | boot.img 容量 | packed kernel 137429452 字节 > 保守的 128 MiB 上限，需要 `--raw-profile xbl-evidence` |
+| 1 | 安装器适配 elish | `armada-installer` 还没认 elish 的内部 UFS（6 个 LUN、4096 字节扇区）；`installer-result.json` 目前是模板 + 离线模拟值 |
+| 2 | boot.img 容量 | packed kernel 137429452 字节 > 保守的 128 MiB 上限，需要 `--raw-profile xbl-evidence`；长期靠拆分载荷解决（见 M6-NEXT-STEPS.md §5） |
 | 3 | EDL 救砖 | elish 没有 EDL 通道，写入顺序必须保守可回滚 |
-| 4 | OTA 通道 | ARMADA_BOOT manifest 的签名密钥（`/etc/pki/containers/armadaos-freedom.pub`）与私钥不在仓库 |
+| 4 | OTA 通道 | ARMADA_BOOT manifest 的签名密钥（`/etc/pki/containers/armadaos-freedom.pub`）与私钥不在仓库；已决定自建一套 |
 | 5 | 实机验证 | 整套装机流程没有在真机上跑过 |
-| 6 | DSP 固件 | remoteproc 报 `request_firmware failed: -2`，音频/传感器不可用 |
+| 6 | DSP 固件 | remoteproc 报 `request_firmware failed: -2`，音频/传感器不可用；已决定接受并延后到 M5 |
 | 7 | 内核噪声 | `DSI PLL(0) lock failed`、`disp_cc_mdss_pclk*_clk_src: orphan reparent failed: -110`、`pmic-spmi 0-0a/0-0b probe failed -5` 待查 |
+
+> **2026-12-22 更正**：本表原记「elish 没有 `userdata`、是纯动态分区布局」是
+> **错的**。`userdata` 存在（LUN 0 末位，grow-to-fill）；`boot_a`/`boot_b`
+> 各 192 MiB 在 LUN 4。详见 [M6-NEXT-STEPS.md](M6-NEXT-STEPS.md) §4。
 
 ## 4. 阶段 3+ 待办
 
-1. **installer-elish**：识别 elish 内部 UFS 与 Xiaomi Android 布局
-   （super/cust/system 动态分区），保守可回滚的写入顺序。
-2. **boot-image-fit**：packed raw 137 MB > 128 MiB；elish GPT boot 分区实为
-   192 MiB（已用证据预算绕过），但长期需要瘦身。
-3. **ota-path**：`armada-kshim-sync` / `bootimg-update` / `update-reserve` /
-   `esp-rename` 在 elish 上验证。
+1. **installer-elish**：识别 elish 内部 UFS 的多 LUN 布局与 4096 字节扇区，
+   缩容 userdata 后划 ESP/ARMADA_BOOT/ARMADA_ROOT，保守可回滚的写入顺序。
+2. **boot-model-split**：装机路径改成拆分模型——`boot_a`/`boot_b` 只留原厂
+   Android 内核 + ramdisk + Freedom 启动器，Linux 载荷走 ARMADA_BOOT 的
+   manifest 布局。这样 raw 从 131 MiB 降到约 57 MiB，证据预算可退出关键路径。
+3. **ota-key**：自建 P-256 密钥对并替换仓库公钥，用新公钥重编 runtime 与
+   全部产物；再验证 `armada-kshim-sync` / `bootimg-update` /
+   `update-reserve` / `esp-rename`。
 4. **install-verify**：装机 → UFS 引导进桌面 → Android 保留与回退 → OTA 升级/回滚。
 
 ## 5. 参考

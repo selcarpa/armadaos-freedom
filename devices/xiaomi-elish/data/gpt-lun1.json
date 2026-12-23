@@ -1,0 +1,59 @@
+{
+  "source": "stock-firmware:images/gpt_both1.bin",
+  "sector_size": 4096,
+  "header": {
+    "current_lba": 1,
+    "backup_lba": 2186,
+    "first_usable_lba": 6,
+    "last_usable_lba": 2181,
+    "partition_entry_lba": 2,
+    "num_entries": 32,
+    "entry_size": 128,
+    "entries_crc": 3907659437,
+    "disk_guid": "48ade5309d715920b1d3ae8eb1eaaff3",
+    "header_size": 92
+  },
+  "partitions": [
+    {
+      "index": 0,
+      "name": "xbl_a",
+      "first_lba": 6,
+      "last_lba": 2053,
+      "size_sectors": 2048,
+      "size_bytes": 8388608,
+      "size_mib": 8.0,
+      "type_guid": "2cbaa0deddcb0548b4f9f428251c3e98",
+      "partition_guid": "239c8f18d6123c47152f9b1c1b5e1542",
+      "attributes": 1152921504606846976,
+      "empty": false
+    },
+    {
+      "index": 1,
+      "name": "xbl_config_a",
+      "first_lba": 2054,
+      "last_lba": 2181,
+      "size_sectors": 128,
+      "size_bytes": 524288,
+      "size_mib": 0.5,
+      "type_guid": "e45a325a76426db60add3494df27706a",
+      "partition_guid": "abb60a42a9d8ab9bbea2f2e43bd1f0bc",
+      "attributes": 0,
+      "empty": false
+    },
+    {
+      "index": 2,
+      "name": "last_parti",
+      "first_lba": 2182,
+      "last_lba": 2181,
+      "size_sectors": 0,
+      "size_bytes": 0,
+      "size_mib": 0.0,
+      "type_guid": "00000000000000000000000000000000",
+      "partition_guid": "f0d0d167004cc4c8bc4b4a0d90699512",
+      "attributes": 1152921504606846976,
+      "empty": true
+    }
+  ],
+  "free_ranges": [],
+  "source_note": "原厂固件包内的出厂 GPT 副本；由 devices/xiaomi-elish/tools/parse_gpt.py 生成"
+}

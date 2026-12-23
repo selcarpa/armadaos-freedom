@@ -1,0 +1,46 @@
+<?xml version="1.0"?>
+<!--
+  elish 9008 只读采集：各 LUN 的 GPT 主表。
+
+  约束：本文件只含 <read> 指令。qdl 的 read-xml 路径只执行读取，
+  不触发存储初始化、擦除或写入。
+
+  语法依据 qdl 上游 src/read.c：
+    根元素 <data>，子元素 <read>，属性
+      SECTOR_SIZE_IN_BYTES       设备扇区字节数（elish 为 4096）
+      physical_partition_number  UFS 的 LUN 号
+      start_sector              起始 LBA
+      num_partition_sectors     读取扇区数
+      filename                  输出文件
+
+  LUN 映射（来自原厂 partition.xml）：
+    0 = HLOS（Android：userdata / cust / super / vbmeta_system ...）
+    1 = xbl_a / xbl_config_a
+    2 = xbl_b / xbl_config_b
+    3 = cdt / ddr
+    4 = 固件（boot_a / boot_b / vendor_boot_a / dtbo_a / devcfg_a ...）
+    5 = modemst / fsg / ...
+
+  GPT 主表：LBA 0 = 保护 MBR，LBA 1 = GPT 头，LBA 2..33 = 分区项数组。
+  备份表在磁盘末尾，待拿到主表后按 last_usable_lba 再补读。
+-->
+<data>
+  <read SECTOR_SIZE_IN_BYTES="4096" physical_partition_number="0"
+        start_sector="0" num_partition_sectors="34"
+        filename="gpt-lun0-primary.bin" />
+  <read SECTOR_SIZE_IN_BYTES="4096" physical_partition_number="1"
+        start_sector="0" num_partition_sectors="34"
+        filename="gpt-lun1-primary.bin" />
+  <read SECTOR_SIZE_IN_BYTES="4096" physical_partition_number="2"
+        start_sector="0" num_partition_sectors="34"
+        filename="gpt-lun2-primary.bin" />
+  <read SECTOR_SIZE_IN_BYTES="4096" physical_partition_number="3"
+        start_sector="0" num_partition_sectors="34"
+        filename="gpt-lun3-primary.bin" />
+  <read SECTOR_SIZE_IN_BYTES="4096" physical_partition_number="4"
+        start_sector="0" num_partition_sectors="34"
+        filename="gpt-lun4-primary.bin" />
+  <read SECTOR_SIZE_IN_BYTES="4096" physical_partition_number="5"
+        start_sector="0" num_partition_sectors="34"
+        filename="gpt-lun5-primary.bin" />
+</data>

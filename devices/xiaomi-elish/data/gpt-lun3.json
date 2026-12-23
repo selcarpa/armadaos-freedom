@@ -1,0 +1,85 @@
+{
+  "source": "stock-firmware:images/gpt_both3.bin",
+  "sector_size": 4096,
+  "header": {
+    "current_lba": 1,
+    "backup_lba": 836,
+    "first_usable_lba": 6,
+    "last_usable_lba": 831,
+    "partition_entry_lba": 2,
+    "num_entries": 32,
+    "entry_size": 128,
+    "entries_crc": 3861771457,
+    "disk_guid": "19717ef0bbe422e6a94940e0ed90d6f4",
+    "header_size": 92
+  },
+  "partitions": [
+    {
+      "index": 0,
+      "name": "ALIGN_TO_128K_1",
+      "first_lba": 6,
+      "last_lba": 31,
+      "size_sectors": 26,
+      "size_bytes": 106496,
+      "size_mib": 0.1015625,
+      "type_guid": "4b60e1fd8bd6d44b973d962ae7a1ed88",
+      "partition_guid": "b2e72cf32e730fa8058683a9ec9d2c78",
+      "attributes": 1152921504606846976,
+      "empty": false
+    },
+    {
+      "index": 1,
+      "name": "cdt",
+      "first_lba": 32,
+      "last_lba": 63,
+      "size_sectors": 32,
+      "size_bytes": 131072,
+      "size_mib": 0.125,
+      "type_guid": "5f209fa1d8cc6d4b8f1e2d9bc24cffb1",
+      "partition_guid": "5c56690dc5c55077c9f035be01c80eca",
+      "attributes": 1152921504606846976,
+      "empty": false
+    },
+    {
+      "index": 2,
+      "name": "ddr",
+      "first_lba": 64,
+      "last_lba": 575,
+      "size_sectors": 512,
+      "size_bytes": 2097152,
+      "size_mib": 2.0,
+      "type_guid": "9cc1a0206a28fa429ce7f64c3226a794",
+      "partition_guid": "b596141dfc2e3ae396d0d621e8630175",
+      "attributes": 1152921504606846976,
+      "empty": false
+    },
+    {
+      "index": 3,
+      "name": "mdmddr",
+      "first_lba": 576,
+      "last_lba": 831,
+      "size_sectors": 256,
+      "size_bytes": 1048576,
+      "size_mib": 1.0,
+      "type_guid": "93e13e438e1a354d860fff66676af52b",
+      "partition_guid": "e730c9adcc47de3521569ad2f7c56f30",
+      "attributes": 0,
+      "empty": false
+    },
+    {
+      "index": 4,
+      "name": "last_parti",
+      "first_lba": 832,
+      "last_lba": 831,
+      "size_sectors": 0,
+      "size_bytes": 0,
+      "size_mib": 0.0,
+      "type_guid": "00000000000000000000000000000000",
+      "partition_guid": "20669de455074aa1d22c8f75f2acdb18",
+      "attributes": 1152921504606846976,
+      "empty": true
+    }
+  ],
+  "free_ranges": [],
+  "source_note": "原厂固件包内的出厂 GPT 副本；由 devices/xiaomi-elish/tools/parse_gpt.py 生成"
+}

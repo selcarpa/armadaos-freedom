@@ -400,6 +400,25 @@ initramfs ≤ 128 MiB，DTB ≤ 256 KiB。当前 kernel 65 MB（含 `text_offset
 `userdata` 在 LUN 0 末位且 grow-to-fill；这让「照搬原仓库语义」成为可能。
 详见 §4。
 
+### 7.1 2026-12-23 补充：出厂 GPT 与安装器适配
+
+原厂固件包自带**出厂 GPT 的完整副本**（`gpt_both0..5.bin` 等），已离线解析并
+固化为 `devices/xiaomi-elish/data/gpt-lun{0..5}.json`，工具为
+`devices/xiaomi-elish/tools/parse_gpt.py` 与 `tools/gpt_diff.py`。
+交叉验证一致：解析出的 `boot_a` 起始 LBA = 145030 与原厂 `rawprogram4.xml` 吻合。
+
+由此补充三条事实：
+
+| # | 事实 | 影响 |
+| --- | --- | --- |
+| 5 | LUN 4（固件 LUN）总容量仅 2.005 GiB，可用区**零空闲段** | `ARMADA_BOOT`（1 GiB）**放不进 LUN 4**，只能落在 LUN 0 的 userdata 之后 —— 与原仓库模型一致，不构成新增问题 |
+| 6 | 出厂 `userdata` 在 GPT 里是**空区间**（size=0），Android 首次启动才重写 GPT 撑满 LUN 0 | 出厂 GPT 的 10.250 GiB **不是 LUN 0 真实容量**；**LUN 0 真实容量 C 是装机可行性的唯一关键未知量**，须由 9008 读设备 GPT 得到 |
+| 7 | `armada-installer` **无任何型号分支**，`ExistingTarget` 硬编码「userdata 正好 128 GiB」 | elish 需参数化；另有 `layout()` 在 userdata 空区间时把自身算进 `tail` 的边界误判 |
+| 8 | **决策 3 与拆分模型存在分歧，待裁决** | ABL 只从 `boot_a`/`boot_b` 加载 `boot.img`，不写这两个槽 kShim 就无法启动，因此决策 3 的「boot_a/boot_b 原样保留」字面不可行。原仓库 TB710FU 语义是**只写 `boot_a`**（`armada-kshim-sync` 明确不碰 `boot_b`），`boot_b` 保持原厂供 Android 原生启动。**建议按此执行**，见 `INSTALLER-ELISH-ADAPTATION.md` §3.1；裁决前不启动 boot.img 制作 |
+
+完整分析见 [INSTALLER-ELISH-ADAPTATION.md](INSTALLER-ELISH-ADAPTATION.md)，
+采集方案见 [EDL9008-READONLY-COLLECTION.md](EDL9008-READONLY-COLLECTION.md)。
+
 ## 8. 参考
 
 - [M6 计划与阶段 1–2 细节](M6-PLAN.md)

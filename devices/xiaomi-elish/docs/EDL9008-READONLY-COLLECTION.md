@@ -68,6 +68,49 @@ elish 没有 EDL **写入**通道的价值（写入会砖机），但 9008 的**
   确认设备未改动，优先级最低）
 - **新增**：`gpt_empty` / `gpt_backup` 的设备侧对应物，用于判断 GPT 是否被重建
 
+### ★ 首要目标：LUN 0 的真实容量
+
+离线分析（见 `INSTALLER-ELISH-ADAPTATION.md` §5）确认：**唯一的关键未知量
+是 LUN 0 的真实容量 C**。
+
+出厂 GPT 的 `last_usable_lba` 只覆盖 10.250 GiB —— 那是**种子表**，
+因为 `userdata` 是 grow-to-fill 分区，Android 首次启动会重写 GPT 把
+userdata 撑满整个 LUN 0。真实容量决定了：
+
+```
+10.25 GiB + Android(N GiB) + 512 MiB + 1 GiB + 32 GiB ≤ C
+→ N ≤ C - 43.75 GiB
+```
+
+C 定了，elish 的 Android 容量上限立刻可算，装机是否可行也就定了。
+
+**读法**（三选一，按可靠性排序）：
+
+| # | 方法 | 说明 |
+| --- | --- | --- |
+| 1 | 读设备 LUN 0 的 GPT 头 | Android 启动后 GPT 已被重写为真实容量，`last_usable_lba` 就是答案 |
+| 2 | `emmcdl -info` | 直接报 UFS 容量与 LUN 描述符 |
+| 3 | `qdl chipinfo` | 补充器件信息 |
+
+方法 1 已被采集脚本覆盖（`elish-read-gpt.xml` 读 LUN 0 的 LBA 0..33，
+含 GPT 头）；`gpt_diff.py` 会自动比对出厂基线并报出容量差异。
+
+### 采集脚本的输出解读
+
+`elish-edl-readonly-collect.sh` 会自动做出厂 vs 设备的 GPT 对比。
+预期看到的差异：
+
+```
+LUN0 设备 vs 出厂
+  userdata                 出厂 2686976..2686975   设备 2686976..58xxxxx
+  last_usable_lba: 出厂 2686975   设备 58xxxxx
+  容量: 出厂 11005853696 字节   设备 <真实容量>
+```
+
+**这个差异是正常的、也是我们要的**——它正是 LUN 0 真实容量的读数。
+若显示「分区表与出厂完全一致」，说明该设备从未启动过 Android，
+userdata 还没增长，此时 C 仍然未知，需要另想办法。
+
 ## 1. 工具与前置
 
 本机（Arch）已装：

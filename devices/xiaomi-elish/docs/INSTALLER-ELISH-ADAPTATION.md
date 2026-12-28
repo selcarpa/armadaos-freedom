@@ -154,17 +154,45 @@ chain 的能力），而非「两个槽一个字节都不动」。
 
 ## 4. elish 装机后的 LUN 0 布局（推演）
 
-```
-| ...出厂前 34 个分区保持不变... | userdata(缩到 N GiB) | ARMADA 512M | ARMADA_BOOT 1G | ARMADA_ROOT 余量 |
-                                  ^2686976 LBA                            ^ARMADA_BOOT 起点
-```
-
-容量约束（LUN 0 真实容量 = C 字节）：
+> ⚠️ **2026-12-28 更正**：本节的出厂前缀偏移（10.25 GiB / LBA 2686976）是
+> **出厂模板**的值，不是设备真实几何。实测（见 §5）显示 Android 首次启动
+> 重写 GPT 后，LUN 0 的前缀被拉长到 **25.25 GiB**，`userdata` 从
+> **LBA 6,619,136** 起。下面的算式已按实测口径重写。
 
 ```
-10.25 GiB + N GiB + 512 MiB + 1 GiB + 32 GiB ≤ C
-→ N ≤ C - 43.75 GiB
+| ...前缀分区(实测 25.25 GiB)... | userdata(缩到 N GiB) | ARMADA 512M | ARMADA_BOOT 1G | ARMADA_ROOT 余量 |
+                                    ^userdata 起点(实测)                    ^ARMADA_BOOT 起点
 ```
+
+容量约束（LUN 0 真实容量 = C 字节，扇区 4096 B）：
+
+```
+前缀 P + N GiB + 512 MiB + 1 GiB + 32 GiB ≤ C
+→ N ≤ C - P - 33.5 GiB
+```
+
+其中 **P = userdata 实测起点 × 扇区大小**。
+
+**同硬件公开实测口径**（256 GB SKU，M2105K81AC，2026-11-23）：
+
+| 量 | 值 |
+| --- | --- |
+| LUN 0 真实容量 C | 253,461,790,720 B = **236.05 GiB** |
+| 总 LBA（4096 B） | 61,880,320 |
+| `userdata` 起点 | LBA 6,619,136 → 前缀 P = 25.25 GiB |
+| `userdata` 实测大小 | 226,308,829,184 B = **210.75 GiB** |
+
+代入：
+
+```
+N ≤ 236.05 - 25.25 - 33.5 = 177.3 GiB
+```
+
+⇒ **装机可行，且 Android 可留到约 177 GiB**（256 GB SKU）。
+128 GB SKU 同理按比例缩小（C ≈ 118 GiB，N ≈ 59 GiB），**也可行**。
+
+> ⚠️ 上表是**同型号不同 SKU** 的公开实测值，**不是本机实测**。
+> 本机容量必须按 §5 实测后回填本节算式。
 
 `android_max_gib` 由安装器 `info()` 自动算：
 
@@ -182,16 +210,33 @@ maximum = ((userdata.end * sector_size // MIB * MIB) - align_up(userdata.start *
 
 C 决定：Android 可用上限、`ARMADA_ROOT` 能分到多少、装机是否可行。
 
-三种获取途径：
+### 5.1 获取途径（2026-12-28 修订）
 
 | 途径 | 可行性 |
 | --- | --- |
-| 9008 读设备 GPT 的 `last_usable_lba` | ✅ **首选**。Android 启动后 GPT 已被重写为真实容量，直接读出来 |
-| 9008 `getstorageinfo` / `emmcdl -info` | ✅ 备选，直接报 UFS 容量 |
-| 离线推断 | ❌ 出厂 GPT 只覆盖 10.25 GiB，推不出真实容量 |
+| **adb 读 `/sys/block/sda/size`** | ✅ **首选**。Android 运行态即可读，无需 root、无需 EDL。该值是**块设备真实大小**（512 B/sector），直接就是 C，完全绕开 grow-to-fill 的困惑 |
+| **adb `blockdev --getsize64 /dev/block/sda`** | ✅ 交叉验证（需 root） |
+| `fastboot boot` 本仓库 Linux 后读 `/sys/block/sd*/size` | ✅ 次选。不依赖 Android，内核已启用 `CONFIG_SCSI_UFS_QCOM=y` 且 DTS 有 `&ufs_mem_hc` |
+| 9008 读 GPT 的 `last_usable_lba` | ❌ **已失效**。小米私有 RSA-2048 认证门，无厂商 token 不可达（详见 `READONLY-COLLECTION-PLAN.md` §1.1） |
+| 离线推断 | ❌ 出厂 GPT 只是模板，推不出真实容量 |
 
-这也是 9008 采集清单里**第一优先级**项的原因——不是「发现分区布局」
-（那个已有出厂基线），而是「拿到真实容量」。
+> **9008 路线为何失效**：错误串
+> `ERROR: Only nop and sig tag can be recevied before authentication.`
+> 来自**设备端 Firehose programmer 自身**（`strings prog_ufs_firehose_sm8250_ddr_5.elf`
+> 可查到该串及 `Sig tag random number generation failed` 等）。loader 要求 host
+> 用 **RSA-2048** 对一次性随机数签名（`<sig TargetName="sig" size_in_bytes="256"/>`），
+> 私钥由小米服务端签发。`qdl` 与 `emmcdl` 均不支持 `<sig>`；两个 programmer 的
+> 可打印字符串完全相同，**换 programmer 无用**。
+
+### 5.2 采集方案
+
+完整执行计划见 `docs/READONLY-COLLECTION-PLAN.md`，
+脚本见 `docs/elish-readonly-collect.sh`（`--path A`）。
+
+### 5.3 为什么这是第一优先级
+
+不是「发现分区布局」（那个已有出厂基线），而是「拿到真实容量 + 真实 userdata 起点」，
+两者直接决定 §4 的容量算式与 ARMADA 分区落点。
 
 ## 6. 待办（进入 `boot-model-split`）
 
@@ -209,5 +254,6 @@ C 决定：Android 可用上限、`ARMADA_ROOT` 能分到多少、装机是否�
 
 - [x] 出厂 GPT 基线（`data/gpt-lun{0..5}.json`）
 - [x] GPT 解析与差异工具（`tools/parse_gpt.py`、`tools/gpt_diff.py`）
-- [x] 9008 只读采集方案与脚本（`docs/EDL9008-READONLY-COLLECTION.md`）
-- [ ] LUN 0 真实容量 C —— **待设备接入**
+- [x] 只读采集方案与脚本（`docs/READONLY-COLLECTION-PLAN.md` + `docs/elish-readonly-collect.sh`）
+- [x] 9008 认证门根因定位（判定 EDL 路线不可行，留档 `docs/EDL9008-READONLY-COLLECTION.md`）
+- [ ] LUN 0 真实容量 C —— **待设备接入**（adb 读 `/sys/block/sda/size`）

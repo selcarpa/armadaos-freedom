@@ -417,7 +417,16 @@ initramfs ≤ 128 MiB，DTB ≤ 256 KiB。当前 kernel 65 MB（含 `text_offset
 | 8 | **决策 3 与拆分模型存在分歧，待裁决** | ABL 只从 `boot_a`/`boot_b` 加载 `boot.img`，不写这两个槽 kShim 就无法启动，因此决策 3 的「boot_a/boot_b 原样保留」字面不可行。原仓库 TB710FU 语义是**只写 `boot_a`**（`armada-kshim-sync` 明确不碰 `boot_b`），`boot_b` 保持原厂供 Android 原生启动。**建议按此执行**，见 `INSTALLER-ELISH-ADAPTATION.md` §3.1；裁决前不启动 boot.img 制作 |
 
 完整分析见 [INSTALLER-ELISH-ADAPTATION.md](INSTALLER-ELISH-ADAPTATION.md)，
-采集方案见 [EDL9008-READONLY-COLLECTION.md](EDL9008-READONLY-COLLECTION.md)。
+采集方案见 [READONLY-COLLECTION-PLAN.md](READONLY-COLLECTION-PLAN.md)。
+
+> **2026-12-28 更正**：第 6 条中「须由 9008 读设备 GPT 得到」已不成立——
+> 9008 存在小米私有 RSA-2048 认证门，无厂商 token 不可达（详见
+> [READONLY-COLLECTION-PLAN.md](READONLY-COLLECTION-PLAN.md) §1.1）。
+> 采集改走 **adb 读 `/sys/block/sda/size`**（首选）→ `fastboot boot` 本仓库
+> Linux 后读 sysfs（次选）→ `fastboot getvar`（再次）。
+> 同硬件公开实测参考（256 GB SKU）：C = 236.05 GiB，`userdata` 起于
+> LBA 6,619,136，实测 `userdata` 210.75 GiB ⇒ Android 可留 ~177 GiB，
+> **装机可行**；本机实测值待设备接入后回填。
 
 ## 8. 参考
 

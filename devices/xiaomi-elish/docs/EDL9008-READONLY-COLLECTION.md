@@ -1,11 +1,42 @@
-# elish 9008 只读采集规划
+# elish 9008 只读采集规划（**已判定为不可行，仅保留档案**）
 
+> ## ⚠️ 2026-12-28：本文的采集方案已确认走不通
+>
+> 2026-12-23 实机连接验证 + 2026-12-28 离线根因定位，结论：
+>
+> **9008/EDL 无法用于本项目的只读采集。**
+>
+> - 阻塞点：设备端 Firehose programmer 要求在认证前完成
+>   **RSA-2048 PKCS#1 v1.5 签名握手**
+>   （`<sig TargetName="sig" size_in_bytes="256" verbose="1"/>` + 256 字节裸签名），
+>   签名对象是 loader 内部生成的一次性随机数。**私钥由小米服务端签发**，
+>   无 token 即不可达。
+> - 证据：`strings images/prog_ufs_firehose_sm8250_ddr_5.elf` 含该错误串及
+>   `Sig tag random number generation failed`、`Get signature size failed`、
+>   `Cannot Read Raw Data Of Signature`、`EDL Authenticated`、
+>   `Signature Verification Failed` 等。
+> - `qdl` 与 `emmcdl` **均不支持** `<sig>` / nop 认证握手（已逐一核对源码）。
+> - 两个 programmer 的可打印字符串**完全相同** → **换 programmer 无用**；
+>   `ddr_5` 只是 SM8250 的构建标签，不是 DDR 选择。
+> - 这**不是** qdl 的 VIP（Verified Image Program）机制，VIP 报错串完全不同。
+>
+> **实际生效的采集方案**见 [`READONLY-COLLECTION-PLAN.md`](READONLY-COLLECTION-PLAN.md)：
+> adb 读 `/sys/block/sda/size`（首选）→ `fastboot boot` 本仓库 Linux 后读 sysfs（次选）
+> → `fastboot getvar`（再次）。EDL 路线仅在你持有小米 token 时才重提。
+>
+> **本文以下内容仅作为离线真值档案保留**（出厂 GPT 基线、采集清单的推导思路），
+> **不要按 §1/§2 的命令序列去连设备。**
+>
+> ---
+>
 > 用途：为 M6 阶段 3（装机 + OTA）采集设备侧权威信息。
 > **铁律：本次连接全程只读。不擦除、不写入、不改分区、不重置、不写 IMEI。**
 
-## 0. 为什么用 9008
+## 0. 为什么曾考虑用 9008
 
-elish 没有 EDL **写入**通道的价值（写入会砖机），但 9008 的**只读**能力正好补齐
+> ⚠️ 以下论证的前提（9008 只读能力可用）已被上文推翻。
+
+elish 没有 EDL **写入**通道的价值（写入会砖机），但 9008 的**只读**能力原本被认为正好补齐
 阶段 3 缺的三块信息：
 
 | 缺口 | 为什么 9008 能补 |
